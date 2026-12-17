@@ -89,9 +89,11 @@ function render(s){
    line('All routes',c.paths.toLocaleString()+' paths · '+c.strict.toLocaleString()+' size quotes · '+c.positive+' positive · '+c.qualified+' clear the floor'),
    line('Smaller only',c.smallPaths.toLocaleString()+' paths · '+c.smallerOnly.toLocaleString()+' quotes · '+c.smallerPositive+' positive'),
    line('Sizing',c.refined+' shortlisted paths optimized from 0.50 to 4.90 USDT'),
-   line('Price checks',s.totals.verified+' verified samples in '+s.totals.blocks.toLocaleString()+' blocks · '+c.discovered.toLocaleString()+' pair records screened')
+   line('Signals',s.totals.verified+' above floor after simulation in '+s.totals.blocks.toLocaleString()+' blocks · '+c.discovered.toLocaleString()+' pair records screened')
   )
-  put('wideNote',(c.warning?c.warning+' · ':'')+'Every route starts and ends on PancakeSwap and uses a smaller DEX. All routes can include extra PancakeSwap hops. Smaller only excludes those hops. Counts repeat over time. Price checks do not simulate execution.')
+  const sim=s.simulation
+  if(sim)box.append(line('Last simulation',sim.ok?sim.label+' · '+fmt(sim.net)+' USDT net · '+sim.gasUnits.toLocaleString()+' swap gas':sim.reason,'Block '+sim.block))
+  put('wideNote',(c.warning?c.warning+' · ':'')+'Every route starts and ends on PancakeSwap and uses a smaller DEX. All routes can include extra PancakeSwap hops. Smaller only excludes those hops. Counts repeat over time. Simulation uses a temporary balance. Nothing is broadcast.')
  }else{box.textContent='Waiting for a fresh block';put('wideNote','')}
  graph(s.points);routes();markets()
  for(const [id,n] of [['latest',3],['history',400]]){
@@ -128,7 +130,7 @@ $('attach').onclick=async()=>{
   if(await provider.request({method:'eth_chainId'})!=='0x38')throw Error('Select BNB Smart Chain (56) and reconnect.')
   const [address]=await provider.request({method:'eth_requestAccounts'})
   const balance=await provider.request({method:'eth_getBalance',params:[address,'latest']})
-  if(await provider.request({method:'eth_chainId'})!=='0x38')throw Error('Network changed. Reconnect on Gnosis.')
+  if(await provider.request({method:'eth_chainId'})!=='0x38')throw Error('Network changed. Reconnect on BNB Smart Chain.')
   account=address;put('balance',(Number(BigInt(balance))/1e18).toFixed(4)+' BNB');put('account',address+' · balance at connection');put('attach',address.slice(0,6)+'…'+address.slice(-4))
  }catch(e){detach();put('account',e.message);tab('settings')}
 }

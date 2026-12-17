@@ -25,10 +25,10 @@ let epoch=0,timer
 function control(on,boot=false){
  clearTimeout(timer)
  const id=++epoch
- Object.assign(state,{running:on,phase:on?'Connecting':'Stopped',message:on?'Reading pool reserves…':'Scanner stopped. No wallet actions pending.',routes:[],pools:[],block:null,gas:null,updated:null,coverage:null,signal:null})
+ Object.assign(state,{running:on,phase:on?'Connecting':'Stopped',message:on?'Reading pool reserves…':'Scanner stopped. No wallet actions pending.',routes:[],pools:[],block:null,gas:null,updated:null,coverage:null,signal:null,simulation:null})
  event(on?'Start':'Stop',boot?'Worker restarted':on?'Monitoring requested':'Monitoring paused')
  if(!on)return
- let prev=0
+ let prev=0,nextProbe=0
  async function tick(){
   let delay=2200
   try{
@@ -42,23 +42,37 @@ function control(on,boot=false){
      try{checked=await market.verify(snap,rows[0])}catch(e){warning='Independent check failed: '+e.message}
     }
     if(id!==epoch)return
+    let simulation=null
+    if(rows.length&&(checked||Date.now()>=nextProbe)){
+     nextProbe=Date.now()+60000
+     const row=checked||rows[0]
+     try{
+      const outcome=await market.simulate(snap,row)
+      if(id!==epoch)return
+      simulation={...outcome,block:snap.block,label:row.label,amount:value(row.start),passed:!!checked&&outcome.net>=0.005,ok:true}
+     }catch(e){
+      if(id!==epoch)return
+      simulation={block:snap.block,ok:false,reason:e.message.slice(0,110)}
+     }
+    }
     prev=snap.block
     const routes=rows.map(r=>summary(r,r===rows[0]&&checked?3:r.net>=unit/200n?1:0))
-    const signal=checked?summary(checked,3):null
-    const message=!snap.pools.length?'Checking token risk reports. Unscreened pools excluded.':signal?'Three-block price check passed. Paper observation only.':warning|| (stats.qualified?'Best quote failed stability or freshness.':rows.length?'No route clears the estimated net minimum.':'No eligible cycle across these pools.')
+    const signal=simulation?.passed?{...summary(checked,3),net:simulation.net}:null
+    const message=!snap.pools.length?'Checking token risk reports. Unscreened pools excluded.':signal?'Three blocks and swap simulation passed. Paper only.':checked?'Price check passed but simulation did not clear the floor.':warning|| (stats.qualified?'Best quote failed stability or freshness.':rows.length?'No route clears the estimated net minimum.':'No eligible cycle across these pools.')
     const pools=snap.pools.map(p=>({id:p.id,dex:p.dex,pair:p.names[p.a]+' / '+p.names[p.b],depth:p.depth,volume:p.volume,eligible:true,fee:p.ppm/10000,shared:p.shared,used:stats.used.has(p.id)}))
     const coverage={refined:stats.refined,marketCount:snap.marketCount,crossPairs:snap.crossPairs,discovered:snap.discovered,monitored:pools.length,venues:new Set(pools.map(p=>p.dex.replace(/ V[23]$/,""))).size,small:snap.pools.filter(p=>!anchor(p)).length,participating:stats.used.size,paths:stats.paths,strict:stats.quotes,positive:stats.positive,smallPaths:stats.smallPaths,smallerOnly:stats.smallerOnly,smallerPositive:stats.smallerPositive,qualified:stats.qualified,warning}
     totals.blocks++;totals.strict+=stats.quotes;totals.positive+=stats.positive
     if(signal)totals.verified++
-    Object.assign(state,{phase:'Scanning',coverage,message,signal,pools,routes,block:snap.block,gas:Number(snap.gas)/1e9,updated:Date.now(),quotes:state.quotes+stats.quotes})
+    if(simulation)event('Simulation',simulation.block+' · '+(simulation.ok?simulation.label+' · '+simulation.net.toFixed(6)+' USDT net · '+simulation.gasUnits+' swap gas':simulation.reason))
+    Object.assign(state,{phase:'Scanning',simulation:simulation||state.simulation,coverage,message,signal,pools,routes,block:snap.block,gas:Number(snap.gas)/1e9,updated:Date.now(),quotes:state.quotes+stats.quotes})
     if(rows.length)state.points.push({time:state.updated,net:routes[0].net})
     state.points=state.points.slice(-120)
-    event(signal?'Verified quote':'Block',snap.block+' · '+stats.quotes+' quotes · '+coverage.positive+' positive · '+(signal?signal.label+' · '+signal.net.toFixed(6)+' USDT · ':'')+message)
+    event(signal?'Simulated signal':'Block',snap.block+' · '+stats.quotes+' quotes · '+coverage.positive+' positive · '+(signal?signal.label+' · '+signal.net.toFixed(6)+' USDT · ':'')+message)
    }
   }catch(err){
    if(id!==epoch)return
    prev=0;delay=15000
-   Object.assign(state,{phase:'Retrying',message:'Market data unavailable. Retrying in 15 seconds.',coverage:null,signal:null,routes:[],pools:[],block:null,gas:null})
+   Object.assign(state,{phase:'Retrying',message:'Market data unavailable. Retrying in 15 seconds.',coverage:null,signal:null,simulation:null,routes:[],pools:[],block:null,gas:null})
    event('Data error',String(err.message).slice(0,180))
   }
   if(id===epoch)timer=setTimeout(tick,delay)

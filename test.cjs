@@ -33,6 +33,7 @@ assert(!market.clears({}))
 assert(rows.every(r=>r.start>=unit/2n&&r.start<=49n*unit/10n))
 market.snapshot=async()=>({block:++i,pools:fixture(),gas:1000000n,bnbPrice:400n*unit})
 market.verify=async(_,r)=>{verified++;return r}
+market.simulate=async()=>({net:verified>2?0.02:-0.01,gasUnits:320000})
 require('node:http').createServer=fn=>({listen(port,host,ready){handler=fn;ready()}})
 global.setTimeout=fn=>callback=fn
 require('./server.cjs')
@@ -47,9 +48,10 @@ async function test(){
  assert.equal(post('start'),200)
  await flush();await callback()
  assert.equal(verified,2)
+ assert.equal(read().totals.verified,0)
  await callback()
  assert.equal(verified,3)
- assert.equal(read().events[0].type,'Verified quote')
+ assert.equal(read().events[0].type,'Simulated signal')
  const pending=callback()
  assert.equal(post('stop'),200)
  await pending

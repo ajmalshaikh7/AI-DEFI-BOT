@@ -12,7 +12,11 @@ The scanner continuously queries DEX Screener token lists and smaller factory ge
 
 V2 pricing uses constant product. Pancake V2 charges 25 bps, ApeSwap and BabySwap 20, Sushi 30, and Biswap and NomiSwap read swapFee in thousandths. Pancake V3 uses fee, liquidity and slot0 with integer rounding. The engine skips a quote if it may pass a tick spacing boundary. Gas is modeled per hop with a 30% cushion and converted using the same-block WBNB/USDT V2 reserve ratio. The net estimate includes a further 0.1% input buffer. No guarantees of profitable execution.
 
-A top quote above the 0.005 USDT floor gets checked at the sampled block and two preceding blocks via an independent RPC. The quote must clear the floor on each block and remain within the stability band. These are historical reserve checks, not trade simulations. The archived Gnosis contract is incompatible with this strategy and excluded from the image. No wallet spending. BSC worker data is separate from the old Gnosis history.
+A top quote above the 0.005 USDT floor gets checked at the sampled block and two preceding blocks via an independent RPC. The quote must clear the floor on each block and remain within the stability band. Each passing check must also clear the output floor in a separate full swap simulation. Once a minute the top quote gets a diagnostic simulation even if negative. The archived Gnosis contract is incompatible with this strategy and excluded from the image. No wallet spending. BSC worker data is separate from the old Gnosis history.
+
+## Wallet-free simulation
+
+Probe.sol is compiled with solc 0.8.30 via build-probe.cjs (development only). The server loads probe.json for eth_call with temporary account overrides at a fixed synthetic address. The simulation wraps synthetic BNB and acquires the trial USDT from a separate non-route V2 pool, then checks exact balance changes through V2 direct swaps and V3 callbacks. The funding swap is only setup and is excluded from the route gas reading. The larger of modeled gas and measured swap gas plus overhead is used for simulation net. Provider errors, absent funding pair, transfer differences and reverts fail closed. Never send this call as a real transaction. The probe is neither a live executor nor a spend authorization.
 
 ## Routing reference review
 

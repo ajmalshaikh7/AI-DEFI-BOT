@@ -6,3 +6,5 @@
 !seed.json
 !public/
 !public/**
+
+!probe.json

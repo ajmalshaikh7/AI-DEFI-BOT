@@ -91,7 +91,7 @@ async function ingest(rows){
 const api='https://api.dexscreener.com/'
 async function group(ids){
  const r=await get(api+'latest/dex/pairs/bsc/'+ids.join(','))
- if(!r.pairs?.length)throw Error('No market metadata')
+ if(!r.pairs?.length)return
  await ingest(r.pairs)
 }
 async function init(){
@@ -162,7 +162,9 @@ function gasInfo(pools,price){
  return {gas:price,bnbPrice:p.x*unit/p.y}
 }
 const blocked=new Set(['0x85e43bf8faaf04ceddcd03d6c07438b72606a988'])
-const risk=new Map()
+const fs=require('node:fs')
+const cache=process.env.DATA_DIR&&require('node:path').join(process.env.DATA_DIR,'token-checks.json')
+const risk=new Map(cache&&fs.existsSync(cache)?JSON.parse(fs.readFileSync(cache,'utf8')):[])
 function clears(t){
  return !!t&&t.is_open_source==='1'&&t.is_honeypot==='0'&&t.buy_tax==='0'&&t.sell_tax==='0'&&
  !['cannot_sell_all','transfer_pausable','is_blacklisted','is_mintable_by_anyone','hidden_owner','can_take_back_ownership'].some(k=>t[k]==='1')
@@ -187,7 +189,11 @@ async function advance(list){
   const todo=[...counts.keys()].filter(t=>!blocked.has(t)&&!(risk.get(t)?.until>Date.now())).sort((a,b)=>counts.get(b)-counts.get(a))
   for(const t of todo.slice(0,3)){
    await screen(t)
-   await new Promise(r=>setTimeout(r,1200))
+   await new Promise(r=>setTimeout(r,2400))
+  }
+  if(cache&&todo.length){
+   fs.writeFileSync(cache+'.tmp',JSON.stringify([...risk]))
+   fs.renameSync(cache+'.tmp',cache)
   }
  }finally{screening=false}
 }
@@ -204,7 +210,7 @@ async function snapshot(){
  const tag=await rpc(primary,'eth_blockNumber')
  if(!poolMap.has(pricePair))await group([pricePair])
  const list=[...poolMap.values()].map(p=>({...p}))
- advance(list)
+ advance(list).catch(()=>{warning="Token report cache unavailable"})
  const [raw,price,head]=await Promise.all([readPools(list,tag,primary),rpc(primary,'eth_gasPrice'),rpc(primary,'eth_getBlockByNumber',tag,false)])
  if(!head.hash||Math.abs(Date.now()/1000-Number(head.timestamp))>20)throw Error('Stale chain data')
  const pools=raw.filter(p=>good(p.a)&&good(p.b))
@@ -238,3 +244,30 @@ async function verify(snap,row){
  return Date.now()-snap.time<12000?current:null
 }
 module.exports={clears,snapshot,verify,parse,readPools,gasInfo,batch}
+const probe=require('./probe.json')
+const {quote}=require('./engine')
+async function simulate(snap,row){
+ const seed=snap.pools.find(p=>!p.v3&&p.a===base&&p.b===bnb&&!row.route.some(q=>q.id===p.id))
+ if(!seed)throw Error('No independent simulation funding pool')
+ const value=seed.y*row.start*1000000n/((seed.x-row.start)*BigInt(1000000-seed.ppm))+1n
+ const outputs=[]
+ let flags=0,asset=base,amount=row.start
+ for(const [i,p] of row.route.entries()){
+  if(p.v3)flags|=1<<i
+  amount=quote(p,p.a===asset,amount)
+  outputs.push(amount)
+  asset=p.a===asset?p.b:p.a
+ }
+ const paths=row.route.map(p=>p.id)
+ const data=probe.selector+[seed.id,row.start,flags,160,192+32*paths.length,paths.length,...paths,outputs.length,...outputs].map(word).join('')
+ const from='0x'+'a100'.padStart(40,'0'),to='0x'+'b101'.padStart(40,'0')
+ const overrides={[from]:{balance:'0x'+(value+unit).toString(16)},[to]:{code:probe.code}}
+ const tag='0x'+snap.block.toString(16)
+ const result=await rpc(primary,'eth_call',{from,to,value:'0x'+value.toString(16),data,gas:'0x3d0900'},tag,overrides)
+ if(result.length!==130||read(result)!==row.out)throw Error('Simulation output mismatch')
+ const used=read(result,1)
+ const gas=(used+95000n)*snap.gas*13n*snap.bnbPrice/(10n*unit)
+ const cost=gas>row.gas?gas:row.gas
+ return {gasUnits:Number(used),net:Number(row.out-row.start-cost-row.start/1000n)/1e18}
+}
+module.exports.simulate=simulate

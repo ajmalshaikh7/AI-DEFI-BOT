@@ -14,6 +14,12 @@ for(const patch of [{volume:999},{depth:9999},{fresh:false},{supported:false},{d
  const ps=fixture();Object.assign(ps[1],patch)
  assert.equal(rank(ps,0n,unit).length,0)
 }
+const mixed=fixture()
+mixed[1].b='Z'
+mixed.splice(2,0,{...mixed[1],id:4,dex:'Pancake V3',a:'Z',b:'Y'})
+assert.equal(rank(mixed,0n,unit).length,0)
+mixed[2].dex='Biswap'
+assert.equal(rank(mixed,0n,unit).length,2)
 const bad=fixture();bad[0].dex='BabySwap'
 assert.equal(rank(bad,0n,unit).length,0)
 assert(rank(fixture(),100000000000n,400n*unit)[0].net<0n)

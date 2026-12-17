@@ -2,6 +2,8 @@ name: relay-console
 services:
   monitor:
     build: .
+    environment:
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-}
     restart: unless-stopped
     ports:
       - "127.0.0.1:8794:8794"

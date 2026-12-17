@@ -8,7 +8,7 @@ let state,expanded=false,account='',revision=0
 function tab(name){
  document.querySelectorAll('section').forEach(n=>n.hidden=n.id!==name)
  document.querySelectorAll('nav button').forEach(n=>n.classList.toggle('selected',n.dataset.tab===name))
- put('title',{monitor:'Intelligence',pools:'Pools',activity:'Activity',settings:'Settings'}[name])
+ put('title',{monitor:'Intelligence',pools:'Pools',activity:'Activity',settings:'Settings',about:'The Immortal Stride'}[name])
  scrollTo(0,0)
 }
 document.querySelectorAll('nav button').forEach(n=>n.onclick=()=>tab(n.dataset.tab))
@@ -31,7 +31,7 @@ function graph(points){
  if(!points.length)return
  const vals=points.map(p=>p.net),min=Math.min(...vals),max=Math.max(...vals)
  const d=vals.map((v,i)=>(i?'L':'M')+(i*440/Math.max(vals.length-1,1))+' '+(max===min?53:98-(v-min)*90/(max-min))).join(' ')
- path(d+(vals.length===1?'h4':''),'#8ef4bd',3)
+ path(d+(vals.length===1?'h4':''),'#ffca62',3)
 }
 function empty(body,text,cols){
  const td=body.insertRow().insertCell();td.colSpan=cols;td.textContent=text
@@ -46,7 +46,7 @@ function detail(r){
 $('close').onclick=()=>document.querySelector('dialog').close()
 function routes(){
  const t=$('routes');t.replaceChildren()
- const items=state.routes.filter(r=>!$('strict').checked||r.direct)
+ const items=state.routes
  for(const r of items.slice(0,expanded?undefined:3)){
   const row=t.insertRow(),cell=row.insertCell(),b=tag('button',r.label)
   b.onclick=()=>detail(r);cell.append(b,tag('div',r.venues.join(' → '),'sub'))
@@ -58,7 +58,7 @@ function routes(){
  put('all',expanded?'Show top 3':'Show '+items.length+' quotes')
  $('all').disabled=items.length<=3
 }
-$('strict').onchange=()=>{expanded=false;if(state)routes()}
+
 $('all').onclick=()=>{expanded=!expanded;routes()}
 function markets(){
  const t=$('markets');t.replaceChildren()
@@ -78,7 +78,7 @@ function render(s){
  put('message',s.message)
  put('block',s.block?'Block '+s.block.toLocaleString()+' · '+time(s.updated):'Paper estimates · no transactions')
  put('gas',s.gas?fmt(s.gas)+' gwei':'—')
- put('eligible',s.pools.length?s.pools.length:'—')
+ put('eligible',s.coverage?s.coverage.small+' / 100':'—')
  put('quotes',s.quotes.toLocaleString())
  const c=s.coverage
  const box=$('coverage')
@@ -87,13 +87,13 @@ function render(s){
    line('Pools',c.monitored+' eligible · '+c.small+' on smaller DEXs · '+c.participating+' in a USDT cycle'),
    line('Cross-DEX',c.crossPairs+' token pairs on multiple venues · '+c.marketCount+' pools before token screening'),
    line('All routes',c.paths.toLocaleString()+' paths · '+c.strict.toLocaleString()+' size quotes · '+c.positive+' positive · '+c.qualified+' clear the floor'),
-   line('Smaller only',c.smallPaths.toLocaleString()+' paths · '+c.smallerOnly.toLocaleString()+' quotes · '+c.smallerPositive+' positive'),
+   line('Discovery',c.smallUsed+' smaller pools in cycles · '+(c.monitored-c.small)+' PancakeSwap endpoints · '+Math.max(0,100-c.small)+' more smaller pools needed'),
    line('Sizing',c.refined+' shortlisted paths optimized from 0.50 to 4.90 USDT'),
    line('Signals',s.totals.verified+' above floor after simulation in '+s.totals.blocks.toLocaleString()+' blocks · '+c.discovered.toLocaleString()+' pair records screened')
   )
   const sim=s.simulation
   if(sim)box.append(line('Last simulation',sim.ok?sim.label+' · '+fmt(sim.net)+' USDT net · '+sim.gasUnits.toLocaleString()+' swap gas':sim.reason,'Block '+sim.block))
-  put('wideNote',(c.warning?c.warning+' · ':'')+'Every route starts and ends on PancakeSwap and uses a smaller DEX. All routes can include extra PancakeSwap hops. Smaller only excludes those hops. Counts repeat over time. Simulation uses a temporary balance. Nothing is broadcast.')
+  put('wideNote',(c.warning?c.warning+' · ':'')+'Every route starts and ends on PancakeSwap and uses a smaller DEX. Only smaller DEXs can connect the two USDT endpoints. Counts repeat over time. Simulation uses a temporary balance. Nothing is broadcast.')
  }else{box.textContent='Waiting for a fresh block';put('wideNote','')}
  graph(s.points);routes();markets()
  for(const [id,n] of [['latest',3],['history',400]]){
@@ -115,7 +115,7 @@ $('toggle').onclick=()=>{$('toggle').disabled=true;sync(state.running?'stop':'st
 $('export').onclick=()=>{
  const a=tag('a','')
  const rows=state.events.map(e=>[new Date(e.time).toISOString(),e.type,e.detail].map(v=>'"'+v.replace(/^[=+@-]/,"'"+v[0]).replaceAll('"','""')+'"').join(','))
- a.href=URL.createObjectURL(new Blob([['UTC,Event,Details',...rows].join('\n')],{type:'text/csv'}));a.download='relay-events.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)
+ a.href=URL.createObjectURL(new Blob([['UTC,Event,Details',...rows].join('\n')],{type:'text/csv'}));a.download='areion-events.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)
 }
 const provider=window.ethereum
 function detach(){

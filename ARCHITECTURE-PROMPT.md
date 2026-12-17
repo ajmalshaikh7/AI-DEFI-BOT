@@ -1,0 +1,22 @@
+# areiōn · The Immortal Stride | Independent architecture and economics review
+
+Act as an independent DEX market microstructure researcher, EVM engineer, reliability engineer and adversarial reviewer. Review the attached repository at the supplied commit. Cite files and functions, list assumptions, distinguish observations from extrapolations and explicitly say when more data is needed. Challenge the business case. Do not assume a daily return or that increasing trade count is desirable.
+
+## Decision to make
+
+Can a low-cost single-host scanner identify reproducible, executable USDT profits with a $5 experimental budget? We want maximum useful search coverage and minimum failed or unnecessary transactions. Recommend what to keep, remove, repair and measure before spending on infrastructure. No live execution is authorized by this brief.
+
+## Current system
+
+* One Node process on BNB Smart Chain (56). Browser console with manual start/stop, recent activity CSV, ranked quotes and optional browser-only BNB balance. Docker Compose with local JSON history, token cache and factory cursors. EC2, authenticated nginx TLS proxy, private Jenkins running tests on main. No database, transaction signer, wallet allowance, flash loan, bridges or production trading contract.
+* market.js seeds known addresses, rotates DEX Screener token and pair queries, checks hub pairs and pages through V2 factories for Biswap, NomiSwap, ApeSwap, BabySwap and Sushi. The 100-pool target excludes PancakeSwap and all smaller USDT pairs. Count priced participation separately. Require $10k liquidity, $1k rolling daily volume, metadata under ten minutes old, known factory lookup, supported fee, fresh on-chain state and GoPlus screening. Assess false positives, suppression of useful pairs and missing security fields.
+* engine.js searches simple cycles with 3–5 swaps. USDT → PancakeSwap V2/V3 → one to three smaller V2 swaps → PancakeSwap V2/V3 → USDT. No intermediate PancakeSwap. Integer constant product quotes, fee reads or configured rates, conservative V3 active tick interval. Five starting sizes from 0.50 to 4.90 USDT. Refine a shortlist to cents. Gas in BNB converted via the USDT/WBNB pool, 30% gas margin and 0.1% input buffer. Floor 0.005 USDT.
+* server.cjs samples blocks with a delay and RPC round trips. Only the best qualifying route advances to a second RPC checking the same block hash, state and three consecutive block quotes with a stability band and age gate. Probe.sol via eth_call and transient overrides simulates swaps using a separate funding pool. Also runs diagnostic simulations on a timer. No inclusion guarantee. Counts include repeated quotes and repeated blocks over restarts. Limited recent logs and totals are insufficient for a backtest.
+
+## Deliver a decision memo
+
+1. Rank the five largest sources of phantom profit and missed fills. Trace one numeric break-even example including gas on reverts, price impact, fees, latency, adverse selection, ordering, infrastructure and stale risk. Derive expected profit per independent opportunity and per day with ranges for unknown parameters.
+2. Specify a 7–14 day paper validation experiment. Define event IDs to deduplicate overlapping routes and repeated blocks, next-block replay, control routes, independent reserve checks, sample size, confidence bounds, metrics and explicit stop/go thresholds. Separate discovery, eligible, cycle-participating, simulated, executable and realized outcomes.
+3. Compare broader factory coverage with verified new fee adapters, event-driven updates, tick traversal, better sizing and conflict-aware scheduling. Model 100, 500 and 1,000 pools with RPC budgets, CPU, latency, storage and monthly cost. Never count unsupported fee models as coverage. Explain what to do if there are fewer than 100 qualifying pools.
+4. Threat-model token behavior, RPC divergence, public dashboard, dependency and CI compromise, secret handling, restart safety and rollback. Specify audit and fork-test gates for any future atomic executor, bounded session permissions, post-repayment balance invariant, gas budget and kill switch. Assess flash liquidity only after net viability and chain availability are verified.
+5. Return a prioritized keep/change/remove table, a two-week engineering plan, required telemetry schema, and a recommendation to continue, pivot to market data or stop. State the evidence that would reverse your recommendation.

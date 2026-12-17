@@ -32,7 +32,7 @@ function reprice(row,pools,start,gasPrice,bnbPrice){
   asset=forward?p.b:p.a
   route.push(p)
  }
- if(asset!==base)return null
+ if(asset!==base||route.length<3||route.some((p,i)=>anchor(p)!==(i===0||i===route.length-1)))return null
  const gasUnits=route.reduce((a,t)=>a+(t.v3?155000n:95000n),95000n)
  const gas=(gasPrice*gasUnits*13n*bnbPrice+10n*unit-1n)/(10n*unit)
  return {...row,route,start,out,gas,net:out-start-gas-start/1000n}
@@ -68,7 +68,7 @@ function rank(pools,gasPrice,bnbPrice,stats={},limit=80){
   for(const p of graph.get(asset)||[]){
    if(path.includes(p))continue
    const next=p.a===asset?p.b:p.a
-   if(!path.length&&!anchor(p))continue
+   if(anchor(p)!==(path.length===0||next===base))continue
    if(next===base){
     if(path.length<2||!anchor(p)||!path.some(t=>!anchor(t)))continue
    }else if(path.length>=4||seen.includes(next))continue

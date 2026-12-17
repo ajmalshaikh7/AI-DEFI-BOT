@@ -5,11 +5,12 @@ const dir=process.env.DATA_DIR||path.join(__dirname,'data')
 fs.mkdirSync(dir,{recursive:true})
 const file=path.join(dir,'bsc-state.json')
 const initial=fs.existsSync(file)?JSON.parse(fs.readFileSync(file,'utf8')):{running:fs.existsSync(path.join(dir,'state.json'))&&JSON.parse(fs.readFileSync(path.join(dir,'state.json'),'utf8')).running,events:[],points:[],quotes:0}
+if(initial.scope!=='endpoints')Object.assign(initial,{events:[],points:[],quotes:0,totals:null})
 const totals=initial.totals||{blocks:0,wide:0,positive:0,strict:0,verified:0}
 const state={...initial,totals,phase:'Stopped',routes:[],pools:[],message:'Start the scanner to read BNB Chain markets.'}
 function save(){
  const {running,events,points,quotes}=state
- fs.writeFileSync(file+'.tmp',JSON.stringify({running,events,points,quotes,totals}))
+ fs.writeFileSync(file+'.tmp',JSON.stringify({running,events,points,quotes,totals,scope:'endpoints'}))
  fs.renameSync(file+'.tmp',file)
 }
 function event(type,detail){
@@ -60,7 +61,7 @@ function control(on,boot=false){
     const signal=simulation?.passed?{...summary(checked,3),net:simulation.net}:null
     const message=!snap.pools.length?'Checking token risk reports. Unscreened pools excluded.':signal?'Three blocks and swap simulation passed. Paper only.':checked?'Price check passed but simulation did not clear the floor.':warning|| (stats.qualified?'Best quote failed stability or freshness.':rows.length?'No route clears the estimated net minimum.':'No eligible cycle across these pools.')
     const pools=snap.pools.map(p=>({id:p.id,dex:p.dex,pair:p.names[p.a]+' / '+p.names[p.b],depth:p.depth,volume:p.volume,eligible:true,fee:p.ppm/10000,shared:p.shared,used:stats.used.has(p.id)}))
-    const coverage={refined:stats.refined,marketCount:snap.marketCount,crossPairs:snap.crossPairs,discovered:snap.discovered,monitored:pools.length,venues:new Set(pools.map(p=>p.dex.replace(/ V[23]$/,""))).size,small:snap.pools.filter(p=>!anchor(p)).length,participating:stats.used.size,paths:stats.paths,strict:stats.quotes,positive:stats.positive,smallPaths:stats.smallPaths,smallerOnly:stats.smallerOnly,smallerPositive:stats.smallerPositive,qualified:stats.qualified,warning}
+    const coverage={smallUsed:snap.pools.filter(p=>!anchor(p)&&stats.used.has(p.id)).length,refined:stats.refined,marketCount:snap.marketCount,crossPairs:snap.crossPairs,discovered:snap.discovered,monitored:pools.length,venues:new Set(pools.map(p=>p.dex.replace(/ V[23]$/,""))).size,small:snap.pools.filter(p=>!anchor(p)).length,participating:stats.used.size,paths:stats.paths,strict:stats.quotes,positive:stats.positive,smallPaths:stats.smallPaths,smallerOnly:stats.smallerOnly,smallerPositive:stats.smallerPositive,qualified:stats.qualified,warning}
     totals.blocks++;totals.strict+=stats.quotes;totals.positive+=stats.positive
     if(signal)totals.verified++
     if(simulation)event('Simulation',simulation.block+' · '+(simulation.ok?simulation.label+' · '+simulation.net.toFixed(6)+' USDT net · '+simulation.gasUnits+' swap gas':simulation.reason))
@@ -95,13 +96,13 @@ http.createServer((req,res)=>{
   }
  }
  if(req.method==='POST'&&['/api/start','/api/stop'].includes(req.url)){
-  if(req.headers.origin!=='http://'+req.headers.host||req.headers['x-relay']!=='console')return send(403,{error:'Origin rejected'})
+  if((req.headers.origin!=='http://'+req.headers.host&&(!process.env.PUBLIC_ORIGIN||req.headers.origin!==process.env.PUBLIC_ORIGIN))||req.headers['x-relay']!=='console')return send(403,{error:'Origin rejected'})
   const on=req.url.endsWith('start')
   if(on!==state.running)control(on)
   return send(200,state)
  }
  send(404,{error:'Not found'})
 }).listen(8794,process.env.CONTAINER==='1'?'0.0.0.0':'127.0.0.1',()=>{
- console.log('Relay · http://127.0.0.1:8794')
+ console.log('areiōn · http://127.0.0.1:8794')
  if(initial.running)control(true,true)
 })

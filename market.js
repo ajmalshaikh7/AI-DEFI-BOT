@@ -57,6 +57,8 @@ function parse(row){
  const id=row.pairAddress.toLowerCase(),u=row.baseToken.address.toLowerCase(),v=row.quoteToken.address.toLowerCase()
  const [a,b]=[u,v].sort()
  if(![id,a,b].every(address)||a===b)return
+ if(dex.startsWith('Pancake')&&a!==base&&b!==base)return
+ if(!dex.startsWith('Pancake')&&(a===base||b===base)&&!(a===base&&b===bnb))return
  const label=(t,z)=>t===base?'USDT':t===bnb?'WBNB':String(z).replace(/[^a-zA-Z0-9._-]/g,'').slice(0,12)+'·'+t.slice(2,6)
  const depth=Number(row.liquidity?.usd),volume=Number(row.volume?.h24)
  if(!Number.isFinite(depth)||!Number.isFinite(volume)||depth<10000||volume<1000){poolMap.delete(id);return}
@@ -116,12 +118,34 @@ async function explore(keys){
  const ids=[...new Set(addresses.filter(x=>x.length===66&&BigInt(x)>0n).map(x=>'0x'+x.slice(-40)))].filter(id=>!poolMap.has(id))
  if(ids.length)await group(ids.slice(0,25))
 }
+// Enumerate complete V2 factory lists, even when a token is absent from the seeds.
+const checkpoint=process.env.DATA_DIR&&require('node:path').join(process.env.DATA_DIR,'factories.json')
+const scan=checkpoint&&require('fs').existsSync(checkpoint)?JSON.parse(require('fs').readFileSync(checkpoint,'utf8')):{next:0}
+async function enumerate(){
+ const venues=Object.values(labels)
+ const venue=venues[scan.next++%venues.length],factory=dexes[venue][0]
+ const [length]=await batch([[factory,'574f2ba3']],'latest')
+ const count=Number(length)
+ if(!Number.isSafeInteger(count)||count<=0)return
+ const end=Math.min(scan[venue]||count,count)
+ const addresses=await batch(Array.from({length:Math.min(25,end)},(_,i)=>[factory,'1e3dd18b'+word(end-1-i)]),'latest')
+ if(addresses.some(v=>v.length!==66))throw Error('Incomplete factory page')
+ const ids=addresses.map(v=>'0x'+v.slice(-40))
+ await group(ids)
+ scan[venue]=end-ids.length
+ if(checkpoint){
+  fs.writeFileSync(checkpoint+'.tmp',JSON.stringify(scan))
+  fs.renameSync(checkpoint+'.tmp',checkpoint)
+ }
+}
 async function refresh(){
  const list=[...poolMap.values()].sort((a,b)=>a.seen-b.seen)
  const keys=[...queue]
  if(list.length&&Date.now()-list[0].seen>180000){
   await group(list.slice(0,25).map(p=>p.id))
- }else if(++turn%3===0){
+ }else if(++turn%2===0){
+  await enumerate()
+ }else if(turn%3===0){
   await explore(keys)
  }else{
   const token=keys[cursor++%keys.length]
@@ -213,7 +237,8 @@ async function snapshot(){
  advance(list).catch(()=>{warning="Token report cache unavailable"})
  const [raw,price,head]=await Promise.all([readPools(list,tag,primary),rpc(primary,'eth_gasPrice'),rpc(primary,'eth_getBlockByNumber',tag,false)])
  if(!head.hash||Math.abs(Date.now()/1000-Number(head.timestamp))>20)throw Error('Stale chain data')
- const pools=raw.filter(p=>good(p.a)&&good(p.b))
+ const screened=raw.filter(p=>good(p.a)&&good(p.b))
+ const pools=screened.filter(p=>p.dex.startsWith('Pancake')||p.a!==base&&p.b!==base)
  const pairs=new Map()
  for(const p of pools){
   const k=p.a+p.b
@@ -221,7 +246,7 @@ async function snapshot(){
   pairs.get(k).add(p.dex.startsWith('Pancake')?'Pancake':p.dex)
  }
  for(const p of pools)p.shared=pairs.get(p.a+p.b).size>=2
- return {pools,marketCount:raw.length,crossPairs:[...pairs.values()].filter(d=>d.size>=2).length,...gasInfo(raw,BigInt(price)),block:Number(tag),hash:head.hash,time:Number(head.timestamp)*1000,discovered:found.size,warning}
+ return {pools,screened,marketCount:raw.length,crossPairs:[...pairs.values()].filter(d=>d.size>=2).length,...gasInfo(raw,BigInt(price)),block:Number(tag),hash:head.hash,time:Number(head.timestamp)*1000,discovered:found.size,warning}
 }
 async function verify(snap,row){
  const tag='0x'+snap.block.toString(16)
@@ -247,7 +272,7 @@ module.exports={clears,snapshot,verify,parse,readPools,gasInfo,batch}
 const probe=require('./probe.json')
 const {quote}=require('./engine')
 async function simulate(snap,row){
- const seed=snap.pools.find(p=>!p.v3&&p.a===base&&p.b===bnb&&!row.route.some(q=>q.id===p.id))
+ const seed=snap.screened.find(p=>!p.v3&&p.a===base&&p.b===bnb&&!row.route.some(q=>q.id===p.id))
  if(!seed)throw Error('No independent simulation funding pool')
  const value=seed.y*row.start*1000000n/((seed.x-row.start)*BigInt(1000000-seed.ppm))+1n
  const outputs=[]

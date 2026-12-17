@@ -1,12 +1,12 @@
 const fs=require('node:fs'),path=require('node:path'),http=require('node:http')
-const {rank,choose,unit}=require('./engine')
+const {rank,anchor,unit}=require('./engine')
 const market=require('./market')
 const dir=process.env.DATA_DIR||path.join(__dirname,'data')
 fs.mkdirSync(dir,{recursive:true})
-const file=path.join(dir,'state.json')
-const initial=fs.existsSync(file)?JSON.parse(fs.readFileSync(file,'utf8')):{running:false,events:[],points:[],quotes:0}
+const file=path.join(dir,'bsc-state.json')
+const initial=fs.existsSync(file)?JSON.parse(fs.readFileSync(file,'utf8')):{running:fs.existsSync(path.join(dir,'state.json'))&&JSON.parse(fs.readFileSync(path.join(dir,'state.json'),'utf8')).running,events:[],points:[],quotes:0}
 const totals=initial.totals||{blocks:0,wide:0,positive:0,strict:0,verified:0}
-const state={...initial,totals,phase:'Stopped',routes:[],pools:[],message:'Start the scanner to read Gnosis markets.'}
+const state={...initial,totals,phase:'Stopped',routes:[],pools:[],message:'Start the scanner to read BNB Chain markets.'}
 function save(){
  const {running,events,points,quotes}=state
  fs.writeFileSync(file+'.tmp',JSON.stringify({running,events,points,quotes,totals}))
@@ -19,7 +19,7 @@ function event(type,detail){
 }
 const value=n=>Number(n)/1e18
 function summary(r,streak){
- return {label:r.label,venues:r.route.map(p=>p.dex),ids:r.route.map(p=>p.id),input:value(r.start),output:value(r.out),net:value(r.net),gas:value(r.gas),streak}
+ return {direct:r.direct,label:r.label,venues:r.route.map(p=>p.dex),ids:r.route.map(p=>p.id),input:value(r.start),output:value(r.out),net:value(r.net),gas:value(r.gas),streak}
 }
 let epoch=0,timer
 function control(on,boot=false){
@@ -28,47 +28,36 @@ function control(on,boot=false){
  Object.assign(state,{running:on,phase:on?'Connecting':'Stopped',message:on?'Reading pool reserves…':'Scanner stopped. No wallet actions pending.',routes:[],pools:[],block:null,gas:null,updated:null,coverage:null,signal:null})
  event(on?'Start':'Stop',boot?'Worker restarted':on?'Monitoring requested':'Monitoring paused')
  if(!on)return
- let prev=0,streak=new Map()
+ let prev=0
  async function tick(){
-  let delay=1800
+  let delay=2200
   try{
    const snap=await market.snapshot()
    if(id!==epoch)return
    if(snap.block>prev){
-    const rows=rank(snap.pools,snap.gas)
-    const next=new Map()
-    const routes=rows.map(r=>{
-     const k=r.key+'@'+r.start,last=streak.get(k)
-     const repeat=last&&snap.block===prev+1&&r.net*5n>=last.net*4n&&r.net*4n<=last.net*5n
-     const n=r.net>=unit/200n?(repeat?last.n+1:1):0
-     if(n)next.set(k,{net:r.net,n})
-     return summary(r,n)
-    })
-    const candidate=choose(rows.filter((_,i)=>routes[i].streak>=3))[0]
-    const checked=candidate?await market.verify(snap,candidate):null
+    const stats={}
+    const rows=rank(snap.pools,snap.gas,snap.bnbPrice,stats)
+    let checked=null,warning=snap.warning
+    if(rows[0]?.net>=unit/200n){
+     try{checked=await market.verify(snap,rows[0])}catch(e){warning='Independent check failed: '+e.message}
+    }
     if(id!==epoch)return
-    streak=next;prev=snap.block
+    prev=snap.block
+    const routes=rows.map(r=>summary(r,r===rows[0]&&checked?3:r.net>=unit/200n?1:0))
     const signal=checked?summary(checked,3):null
-    const message=signal?'Independent check passed. Paper observation only.':next.size?'Checking stability over three blocks.':rows.length?'No route clears the estimated net minimum.':'No eligible cycle across these pools.'
-    const observed=snap.observed||snap.pools
-    const live=new Map(observed.map(p=>[p.id,p]))
-    const pools=(snap.all||market.registry()).map(p=>{
-     const q=live.get(p.id),eligible=snap.pools.some(v=>v.id===p.id)
-     const reason=!q?'No reserves':!q.supported?'Monitor only':!q.fresh?'Metadata pending':!q.x||!q.y?'Empty':p.depth<10000?'Low liquidity':p.volume<1000?'Low volume':'Eligible'
-     return {id:p.id,dex:p.dex,pair:[p.a,p.b].map(k=>p.names?.[k]||k).join(' / '),depth:p.depth,volume:p.volume,eligible,reason}
-    })
-    const wide=rank(observed,snap.gas,true)
-    const coverage={discovered:snap.discovered||pools.length,monitored:observed.length,venues:new Set(observed.map(p=>p.dex)).size,priced:observed.filter(p=>p.supported).length,wide:wide.length,widePaths:new Set(wide.map(r=>r.key)).size,widePositive:wide.filter(r=>r.net>0n).length,strictPaths:new Set(rows.map(r=>r.key)).size,positive:rows.filter(r=>r.net>0n).length,warning:snap.warning||''}
-    totals.blocks++;totals.wide+=wide.length;totals.strict+=rows.length;totals.positive+=coverage.positive
+    const message=!snap.pools.length?'Checking token risk reports. Unscreened pools excluded.':signal?'Three-block price check passed. Paper observation only.':warning|| (stats.qualified?'Best quote failed stability or freshness.':rows.length?'No route clears the estimated net minimum.':'No eligible cycle across these pools.')
+    const pools=snap.pools.map(p=>({id:p.id,dex:p.dex,pair:p.names[p.a]+' / '+p.names[p.b],depth:p.depth,volume:p.volume,eligible:true,fee:p.ppm/10000,shared:p.shared,used:stats.used.has(p.id)}))
+    const coverage={refined:stats.refined,marketCount:snap.marketCount,crossPairs:snap.crossPairs,discovered:snap.discovered,monitored:pools.length,venues:new Set(pools.map(p=>p.dex.replace(/ V[23]$/,""))).size,small:snap.pools.filter(p=>!anchor(p)).length,participating:stats.used.size,paths:stats.paths,strict:stats.quotes,positive:stats.positive,smallPaths:stats.smallPaths,smallerOnly:stats.smallerOnly,smallerPositive:stats.smallerPositive,qualified:stats.qualified,warning}
+    totals.blocks++;totals.strict+=stats.quotes;totals.positive+=stats.positive
     if(signal)totals.verified++
-    Object.assign(state,{phase:'Scanning',coverage,message,signal,pools,routes,block:snap.block,gas:Number(snap.gas)/1e9,updated:Date.now(),quotes:state.quotes+rows.length})
+    Object.assign(state,{phase:'Scanning',coverage,message,signal,pools,routes,block:snap.block,gas:Number(snap.gas)/1e9,updated:Date.now(),quotes:state.quotes+stats.quotes})
     if(rows.length)state.points.push({time:state.updated,net:routes[0].net})
     state.points=state.points.slice(-120)
-    event(signal?'Verified quote':'Block',snap.block+' · '+wide.length+' screened · '+rows.length+' eligible · '+coverage.positive+' positive · '+message)
+    event(signal?'Verified quote':'Block',snap.block+' · '+stats.quotes+' quotes · '+coverage.positive+' positive · '+(signal?signal.label+' · '+signal.net.toFixed(6)+' USDT · ':'')+message)
    }
   }catch(err){
    if(id!==epoch)return
-   streak.clear();prev=0;delay=15000
+   prev=0;delay=15000
    Object.assign(state,{phase:'Retrying',message:'Market data unavailable. Retrying in 15 seconds.',coverage:null,signal:null,routes:[],pools:[],block:null,gas:null})
    event('Data error',String(err.message).slice(0,180))
   }

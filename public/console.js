@@ -18,7 +18,7 @@ function line(label,detail,stamp){
  if(stamp)n.append(tag('small',stamp))
  return n
 }
-$('rules').replaceChildren(...[['Liquidity','≥ $10,000 per pool'],['Volume','≥ $1,000 over 24 hours'],['Sizes','0.5, 1, 2, 3 and 4.9 WXDAI'],['Swap fee','Honeyswap and Sushi 0.30% · Swapr reads swapFee on chain'],['Net floor','0.005 WXDAI after gas and 0.1% buffer'],['Stability','3 consecutive blocks · 80–125% of previous net'],['Validation','PublicNode checks the Gnosis block, tokens, gas and reserves']].map(a=>line(...a)))
+$('rules').replaceChildren(...[['Liquidity','≥ $10,000 per pool'],['Volume','≥ $1,000 over 24 hours'],['Sizes','0.5, 1, 2, 3 and 4.9 USDT'],['Swap fee','Pancake V2 0.25% · V3 on-chain fee · ApeSwap and BabySwap 0.20% · Biswap and NomiSwap read swapFee'],['Net floor','0.005 USDT after gas and 0.1% buffer'],['Token screen','GoPlus · open source, zero reported buy and sell taxes, no known honeypot'],['Stability','3 consecutive blocks · 80–125% of previous net'],['Validation','Independent BSC RPC checks the best qualifying quote over three blocks']].map(a=>line(...a)))
 function graph(points){
  const svg=$('chart');svg.replaceChildren()
  function path(d,stroke,width=1){
@@ -39,33 +39,35 @@ function empty(body,text,cols){
 function detail(r){
  $('detail').replaceChildren(tag('h3',r.label),tag('p',r.venues.join(' → ')),...[
   ['Input',r.input],['Output',r.output],['Gas budget',r.gas],['Buffer',r.input/1000],['Net',r.net]
- ].map(([k,v])=>line(k,fmt(v)+' WXDAI')),tag('p','Block '+state.block+' · '+r.streak+' qualifying blocks. Estimates only.'))
+ ].map(([k,v])=>line(k,fmt(v)+' USDT')),tag('p','Block '+state.block+' · '+r.streak+' qualifying blocks. Estimates only.'))
  for(const id of r.ids)$('detail').append(tag('p',id))
  document.querySelector('dialog').showModal()
 }
 $('close').onclick=()=>document.querySelector('dialog').close()
 function routes(){
  const t=$('routes');t.replaceChildren()
- for(const r of state.routes.slice(0,expanded?undefined:3)){
+ const items=state.routes.filter(r=>!$('strict').checked||r.direct)
+ for(const r of items.slice(0,expanded?undefined:3)){
   const row=t.insertRow(),cell=row.insertCell(),b=tag('button',r.label)
   b.onclick=()=>detail(r);cell.append(b,tag('div',r.venues.join(' → '),'sub'))
   for(const n of [r.input,r.output,r.gas,r.net])row.insertCell().textContent=fmt(n)
   row.cells[4].className=r.net<0?'bad':'good'
-  row.insertCell().textContent=Math.min(r.streak,3)+' / 3'
+  row.insertCell().textContent=r.streak===3?'3 blocks':r.streak?'Candidate':'Below floor'
  }
- if(!t.rows.length)empty(t,state.message,6)
- put('all',expanded?'Show top 3':'Show all ('+state.routes.length+')')
- $('all').disabled=state.routes.length<=3
+ if(!t.rows.length)empty(t,'No matching routes in the current sample',6)
+ put('all',expanded?'Show top 3':'Show '+items.length+' quotes')
+ $('all').disabled=items.length<=3
 }
+$('strict').onchange=()=>{expanded=false;if(state)routes()}
 $('all').onclick=()=>{expanded=!expanded;routes()}
 function markets(){
  const t=$('markets');t.replaceChildren()
  for(const p of (state?.pools||[]).filter(p=>(p.pair+p.dex+p.id).toLowerCase().includes($('search').value.trim().toLowerCase())).sort((a,b)=>b.depth-a.depth)){
   const row=t.insertRow()
-  for(const val of [p.pair,p.dex,dollars(p.depth),dollars(p.volume),p.eligible?'Eligible':p.reason])row.insertCell().textContent=val
-  row.cells[4].className=p.eligible?'good':'sub';row.title=p.id
+  for(const val of [p.pair,p.dex,dollars(p.depth),dollars(p.volume),p.used?'In a route':'No cycle',p.fee+'%',p.shared?'Yes':'No'])row.insertCell().textContent=val
+  row.cells[4].className=p.used?'good':'sub';row.title=p.id
  }
- if(!t.rows.length)empty(t,'No matching pools',5)
+ if(!t.rows.length)empty(t,'No matching pools',7)
 }
 $('search').oninput=markets
 function render(s){
@@ -76,18 +78,20 @@ function render(s){
  put('message',s.message)
  put('block',s.block?'Block '+s.block.toLocaleString()+' · '+time(s.updated):'Paper estimates · no transactions')
  put('gas',s.gas?fmt(s.gas)+' gwei':'—')
- put('eligible',s.pools.length?s.pools.filter(p=>p.eligible).length+' of '+s.pools.length:'—')
+ put('eligible',s.pools.length?s.pools.length:'—')
  put('quotes',s.quotes.toLocaleString())
  const c=s.coverage
  const box=$('coverage')
  if(c){
   box.replaceChildren(
-   line('Pools',c.monitored+' monitored across '+c.venues+' DEXs · '+c.discovered+' discovered · '+c.priced+' with fee models'),
-   line('Broad scan',c.widePaths+' paths · '+c.wide.toLocaleString()+' size quotes · '+c.widePositive+' above zero'),
-   line('Qualified',c.strictPaths+' paths · '+s.routes.length+' size quotes · '+c.positive+' above zero'),
-   line('Validation',s.totals.verified+' verified blocks in '+s.totals.blocks.toLocaleString()+' samples since expansion')
+   line('Pools',c.monitored+' eligible · '+c.small+' on smaller DEXs · '+c.participating+' in a USDT cycle'),
+   line('Cross-DEX',c.crossPairs+' token pairs on multiple venues · '+c.marketCount+' pools before token screening'),
+   line('All routes',c.paths.toLocaleString()+' paths · '+c.strict.toLocaleString()+' size quotes · '+c.positive+' positive · '+c.qualified+' clear the floor'),
+   line('Smaller only',c.smallPaths.toLocaleString()+' paths · '+c.smallerOnly.toLocaleString()+' quotes · '+c.smallerPositive+' positive'),
+   line('Sizing',c.refined+' shortlisted paths optimized from 0.50 to 4.90 USDT'),
+   line('Price checks',s.totals.verified+' verified samples in '+s.totals.blocks.toLocaleString()+' blocks · '+c.discovered.toLocaleString()+' pair records screened')
   )
-  put('wideNote',(c.warning?'Metadata refresh delayed. ':'')+'The broad scan includes thin pools. Only qualified routes can trigger the three-block check. Counts include repeated observations.')
+  put('wideNote',(c.warning?c.warning+' · ':'')+'Every route starts and ends on PancakeSwap and uses a smaller DEX. All routes can include extra PancakeSwap hops. Smaller only excludes those hops. Counts repeat over time. Price checks do not simulate execution.')
  }else{box.textContent='Waiting for a fresh block';put('wideNote','')}
  graph(s.points);routes();markets()
  for(const [id,n] of [['latest',3],['history',400]]){
@@ -121,11 +125,11 @@ $('attach').onclick=async()=>{
  if(account)return tab('settings')
  try{
   if(!provider)throw Error('Open this console in a browser with a wallet extension.')
-  if(await provider.request({method:'eth_chainId'})!=='0x64')throw Error('Select Gnosis Chain (100) and reconnect.')
+  if(await provider.request({method:'eth_chainId'})!=='0x38')throw Error('Select BNB Smart Chain (56) and reconnect.')
   const [address]=await provider.request({method:'eth_requestAccounts'})
   const balance=await provider.request({method:'eth_getBalance',params:[address,'latest']})
-  if(await provider.request({method:'eth_chainId'})!=='0x64')throw Error('Network changed. Reconnect on Gnosis.')
-  account=address;put('balance',(Number(BigInt(balance))/1e18).toFixed(4)+' xDAI');put('account',address+' · balance at connection');put('attach',address.slice(0,6)+'…'+address.slice(-4))
+  if(await provider.request({method:'eth_chainId'})!=='0x38')throw Error('Network changed. Reconnect on Gnosis.')
+  account=address;put('balance',(Number(BigInt(balance))/1e18).toFixed(4)+' BNB');put('account',address+' · balance at connection');put('attach',address.slice(0,6)+'…'+address.slice(-4))
  }catch(e){detach();put('account',e.message);tab('settings')}
 }
 sync();setInterval(()=>sync(),3500)

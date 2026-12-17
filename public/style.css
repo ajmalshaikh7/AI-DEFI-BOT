@@ -5,3 +5,5 @@
 @media(prefers-reduced-motion:reduce){button{transition:none}}
 @media(prefers-reduced-transparency:reduce){header{background:var(--card)}}
 @media(prefers-contrast:more){:root{--sub:var(--ink);--line:var(--ink)}}
+
+label{display:flex;align-items:center;gap:9px;font-size:.94rem;color:var(--sub)}input[type=checkbox]{width:19px;accent-color:var(--accent)}#detail p{overflow-wrap:anywhere}

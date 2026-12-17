@@ -8,13 +8,14 @@ const dexes={
  NomiSwap:['0xd6715a8be3944ec72738f0bfdc739d48c3c29349',null],
  ApeSwap:['0x0841bd0b734e4f5853f0dd8d7ea041c241fb0da6',2000],
  BabySwap:['0x86407bea2078ea5f5eb5a52b2caa963bc1f889da',2000],
+ FstSwap:['0x9a272d734c5a0d7d84e0a892e891a553e8066dce',3000],
  KnightSwap:['0xf0bc2e21a76513aa7cc2730c7a1d6dee0790751f',2000],
  Swych:['0x80f112cd8ac529d6993090a0c9a04e01d495bfbf',2500],
  DinosaurEggs:['0x73d9f93d53505cb8c4c7f952ae42450d9e859d10',3000],
  SafeSwap:['0x4d05d0045df5562d6d52937e93de6ec1fecdad21',2000],
  Sushi:['0xc35dadb65012ec5796536bd9864ed8773abc74c4',3000]
 }
-const labels={knightswap:'KnightSwap',swych:'Swych',dinosaureggs:'DinosaurEggs',safemoonswap:'SafeSwap',biswap:'Biswap',nomiswap:'NomiSwap',apeswap:'ApeSwap',babyswap:'BabySwap',sushiswap:'Sushi'}
+const labels={fstswap:'FstSwap',knightswap:'KnightSwap',swych:'Swych',dinosaureggs:'DinosaurEggs',safemoonswap:'SafeSwap',biswap:'Biswap',nomiswap:'NomiSwap',apeswap:'ApeSwap',babyswap:'BabySwap',sushiswap:'Sushi'}
 const seed=require('./seed.json')
 const poolMap=new Map(),verified=new Set(),found=new Map(),queue=new Set(seed.tokens)
 let cursor=0,seq=0,task,refreshAt=0,warning='',ready=false
@@ -103,7 +104,7 @@ function parse(row){
  const [a,b]=[u,v].sort()
  if(![id,a,b].every(address)||a===b)return reject('Invalid address')
  if(dex.startsWith('Pancake')&&a!==base&&b!==base)return reject('Pancake non-USDT')
- if(!dex.startsWith('Pancake')&&(a===base||b===base)&&!(a===base&&b===bnb))return reject('Smaller DEX USDT pair')
+ // Smaller USDT pairs may supply token metadata but cannot enter a route.
  const label=(t,z)=>t===base?'USDT':t===bnb?'WBNB':String(z).replace(/[^a-zA-Z0-9._-]/g,'').slice(0,12)+'·'+t.slice(2,6)
  const depth=Number(row.liquidity?.usd),volume=Number(row.volume?.h24)
  if(!Number.isFinite(depth)||!Number.isFinite(volume)||depth<10000||volume<1000){poolMap.delete(id);return reject(!(depth>=10000)?'Liquidity below floor or missing':'Volume below floor or missing')}
@@ -201,6 +202,37 @@ async function connect(){
  const ids=(await batch(calls,'latest')).filter(x=>x.length===66&&BigInt(x)>0n).map(x=>'0x'+x.slice(-40)).filter(x=>!poolMap.has(x))
  if(ids.length)await group(ids)
 }
+// Directory entries are discovery leads only. They never authorize a new fee adapter.
+const directory='https://api.geckoterminal.com/api/v2/networks/bsc/dexes'
+let sources=[],nextSource=0,directoryTask,sourcePage=1,round=0
+const leads={checked:0,pairs:0,status:'Starting',venues:0}
+async function discoverVenue(){
+ if(!sources.length){
+  const data=(await get(directory+'?page='+sourcePage)).data
+  if(!Array.isArray(data))throw Error('Invalid venue list')
+  if(!data.length){sourcePage=1;round++;return}
+  sources=data.map(p=>p.id).filter(id=>/^[a-z0-9_-]+$/i.test(id)&&!id.includes('pancake')&&!id.includes('uniswap'))
+  leads.venues+=sources.length
+  sourcePage++
+ }
+ if(!sources.length)return
+ const venue=sources.shift()
+ const data=(await get(directory+'/'+venue+'/pools?page='+(1+round%3))).data
+ if(!Array.isArray(data))throw Error('Invalid pools')
+ leads.checked++
+ const ids=data.map(p=>p.attributes.address?.toLowerCase()).filter(x=>address(x)&&!poolMap.has(x))
+ if(ids.length){await group(ids.slice(0,25));leads.pairs+=ids.length}
+ leads.status='Active'
+}
+function discover(){
+ if(directoryTask||Date.now()<nextSource)return
+ nextSource=Date.now()+20000
+ directoryTask=discoverVenue().catch(e=>{
+  leads.status=e.message+' · backing off'
+  nextSource=Date.now()+120000
+  if(e.message.includes('404')){sourcePage=1;round++}
+ }).finally(()=>{directoryTask=null})
+}
 async function refresh(){
  const list=[...poolMap.values()].sort((a,b)=>a.seen-b.seen)
  const keys=[...queue]
@@ -292,11 +324,13 @@ async function advance(list){
 }
 const good=t=>!blocked.has(t)&&risk.get(t)?.ok&&risk.get(t).until>Date.now()
 async function snapshot(header){
- await updateRanks()
+ if(!ranking)await updateRanks()
+ else void updateRanks()
  if(!ready){
   if(await rpc(primary,'eth_chainId')!=='0x38')throw Error('Wrong chain')
   await init()
  }
+ discover()
  if(!task&&Date.now()>=refreshAt){
   refreshAt=Date.now()+2500
   task=refresh().catch(e=>{warning=e.message}).finally(()=>{task=null})
@@ -314,7 +348,7 @@ async function snapshot(header){
  for(const p of list)reasons.set(p.id,'Stale or unavailable on chain')
  const pools=[]
  for(const p of raw){
-  const why=p.a===base&&p.b===bnb&&!p.dex.startsWith('Pancake')?'Gas or simulation only':policy(p,profiles,ranking,now)
+  const why=!p.dex.startsWith('Pancake')&&(p.a===base||p.b===base)?(p.a===bnb||p.b===bnb?'Gas or simulation only':'Smaller DEX USDT pair'):policy(p,profiles,ranking,now)
   const pending=[p.a,p.b].some(t=>!blocked.has(t)&&!(risk.get(t)?.until>now))
   const decision=why||(pending?'Awaiting token check':!good(p.a)||!good(p.b)?'Security failed or unavailable':p.dex.startsWith('Pancake')?'Eligible endpoints':'Eligible smaller pools')
   reasons.set(p.id,decision)
@@ -329,7 +363,7 @@ async function snapshot(header){
   pairs.get(k).add(p.dex.startsWith('Pancake')?'Pancake':p.dex)
  }
  for(const p of pools)p.shared=pairs.get(p.a+p.b).size>=2
- return {received:header?.received,pools,screened,breakdown,rankedAt:ranking?.at,marketCount:raw.length,crossPairs:[...pairs.values()].filter(d=>d.size>=2).length,...gasInfo(raw,BigInt(price)),block:Number(tag),hash:head.hash,time:Number(head.timestamp)*1000,discovered:found.size,warning}
+ return {leads:{...leads},received:header?.received,pools,screened,breakdown,rankedAt:ranking?.at,marketCount:raw.length,crossPairs:[...pairs.values()].filter(d=>d.size>=2).length,...gasInfo(raw,BigInt(price)),block:Number(tag),hash:head.hash,time:Number(head.timestamp)*1000,discovered:found.size,warning}
 }
 // The deployed QuoterV2 runs the actual V3 swap including initialized tick traversal.
 const quoter='0xb048bbc1ee6b733fffcfb9e9cef7375518e25997'

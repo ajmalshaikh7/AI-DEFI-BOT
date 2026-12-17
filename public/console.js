@@ -18,7 +18,7 @@ function line(label,detail,stamp){
  if(stamp)n.append(tag('small',stamp))
  return n
 }
-$('rules').replaceChildren(...[['Universe','PancakeSwap USDT endpoints · WBNB allowed in transit · other major coins and top BSC DEX groups excluded'],['Small coins','Reported cap ≤ $100m · absolute 24h move ≤ 10% · pool age ≥ 30 days'],['Liquidity','≥ $10,000 per pool'],['Volume','≥ $1,000 over 24 hours'],['Sizes','0.5, 1, 2, 3 and 4.9 USDT'],['Swap fee','Pancake V2 0.25% · V3 on-chain fee · ApeSwap and BabySwap 0.20% · Biswap and NomiSwap read swapFee · KnightSwap and SafeSwap 0.20% · Swych 0.25% · DinosaurEggs and Sushi 0.30%'],['Net floor','0.005 USDT after gas and 0.1% buffer'],['Token screen','GoPlus · open source, zero reported buy and sell taxes, no known honeypot'],['Stability','3 consecutive blocks · 80–125% of previous net'],['Validation','Independent BSC RPC checks the best qualifying quote over three blocks']].map(a=>line(...a)))
+$('rules').replaceChildren(...[['Universe','PancakeSwap USDT endpoints · WBNB allowed in transit · other major coins and top BSC DEX groups excluded'],['Small coins','Reported cap ≤ $100m · absolute 24h move ≤ 10% · pool age ≥ 30 days'],['Liquidity','≥ $10,000 per pool'],['Volume','≥ $1,000 over 24 hours'],['Sizes','0.5, 1, 2, 3 and 4.9 USDT'],['Swap fee','Pancake V2 0.25% · V3 on-chain fee · ApeSwap and BabySwap 0.20% · Biswap and NomiSwap read swapFee · KnightSwap and SafeSwap 0.20% · Swych 0.25% · DinosaurEggs, FstSwap and Sushi 0.30%'],['Net floor','0.005 USDT after gas and 0.1% buffer'],['Token screen','GoPlus · open source, zero reported buy and sell taxes, no known honeypot'],['Stability','3 consecutive blocks · 80–125% of previous net'],['Validation','Independent BSC RPC checks the best qualifying quote over three blocks']].map(a=>line(...a)))
 function graph(points){
  const svg=$('chart');svg.replaceChildren()
  function path(d,stroke,width=1){
@@ -84,6 +84,7 @@ function render(s){
  const box=$('coverage')
  if(c){
   box.replaceChildren(
+   line('Venue search','10 factories · '+(c.leads?.checked||0)+' additional directory pages checked · '+(c.leads?.status||'Starting')),
    line('Block feed',c.feed+(c.elapsed!=null?' · '+c.elapsed+' ms from receipt to result':'')+' · '+s.totals.missed.toLocaleString()+' skipped heights · '+s.totals.errors+' scan errors'),
    line('Route lengths',Object.entries(c.lengths).map(([h,n])=>h+' swaps × '+n).join(' · ')||'Waiting for a closed cycle'),
    line('Search', (c.truncated?'Work budget reached':'Within work budget')+' · '+c.crossings+' crossing quotes · '+c.unpriced+' unavailable'),

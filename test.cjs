@@ -57,6 +57,8 @@ const small={...fixture()[1],created:now-31*86400000}
 const filter=(p=small,data=caps,r=ranks)=>market.policy(p,data,r,now)
 assert.equal(filter(),'')
 assert.equal(filter({...small,b:bnb}),'')
+const impostor='0x0efb5fd2402a0967b92551d6af54de148504a115'
+assert.equal(filter({...small,b:impostor,names:{X:'X',[impostor]:'WBNB·0efb'}},new Map([...caps,[impostor,meta]])),'Major or excluded coin')
 assert.equal(filter({...small,a:base,b:bnb,dex:'Pancake V2'}),'')
 for(const symbol of ['BTCB','WBNB','ETH','AAA'])assert(filter({...small,names:{X:symbol,Y:'Y'}}))
 assert(filter({...small,dex:'Large'}))

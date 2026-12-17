@@ -1,0 +1,7 @@
+*
+!Dockerfile
+!server.cjs
+!engine.js
+!market.js
+!public/
+!public/**

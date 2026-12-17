@@ -47,7 +47,7 @@ contract Probe {
  }
  function probe(address seed,uint input,uint flags,address[] calldata pairs,uint[] calldata outputs) external payable returns(uint,uint){
   require(address(this)==address(0xB101)&&msg.sender==address(0xA100));
-  require(pairs.length>=3&&pairs.length<=5&&outputs.length==pairs.length);
+  require(pairs.length>=3&&pairs.length<=32&&outputs.length==pairs.length);
   Coin(WBNB).deposit{value:msg.value}();
   (address asset,uint n)=hop(seed,WBNB,msg.value,input,false);
   require(asset==USDT);

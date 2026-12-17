@@ -9,3 +9,11 @@ The optional wallet connection reads a browser balance only. There is no signing
 ## Operations
 
 Keep port 8794 on loopback. Use authenticated TLS reverse proxy access with PUBLIC_ORIGIN set to the exact HTTPS origin and the upstream Host set to 127.0.0.1:8794. Keep Jenkins on loopback. The Jenkinsfile tests trusted main and publishes a revision marker. An independent host timer verifies main and a successful build before updating the service. Polling provides fallback if push delivery is unavailable. The host retains its own Dockerfile and Compose configuration. Update those explicitly after review. Restrict main writes to trusted maintainers.
+
+## V2 experiment
+
+PancakeSwap USDT endpoints and nine smaller V2 factories on BSC. Canonical WBNB is allowed in transit. A second visit to WBNB is allowed via different pools. Every cycle must include a smaller DEX and a screened non-WBNB, non-USDT asset. No pool repeats. No live transactions.
+
+New heads trigger pinned Multicall reads. Busy scans retain only the newest pending head. Missed heights, errors and time since notification are displayed. Discovery, market ranks and risk data are refreshed separately from quote arithmetic. Only a qualifying best candidate proceeds to independent RPC and swap simulation. The block hash is checked again after simulation. Persistent signal IDs deduplicate repeats in the same direction within two heights. Sampling and deduplication do not establish actual fills.
+
+Per route the gas model allows 3.2M units within a 4M simulation call. Per size the search stops after 30,000 edge checks. Conservative local V3 pricing queues crossings for QuoterV2 with up to eight requests per pass and two passes per scan. Missed crossings, blocked RPCs and work limits can omit opportunities. No promise of exhaustive or profitable routing.

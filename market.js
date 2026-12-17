@@ -80,13 +80,13 @@ function policy(p,profiles,ranks,now){
  if(!ranks||now-ranks.at>3600000)return 'Rank data missing'
  if(!p.dex.startsWith('Pancake')&&ranks.venues.some(v=>v.startsWith(normalize(p.dex))||normalize(p.dex).startsWith(v)))return 'Top venue'
  for(const t of [p.a,p.b]){
-  if(t===base)continue
+  if(t===base||t===bnb)continue
   const symbol=normalize(p.names[t].split('·')[0])
   if(majorAddresses.has(t)||excluded.has(symbol)||ranks.coins.includes(symbol))return 'Major or excluded coin'
  }
  if(!Number.isFinite(p.created)||now-p.created<30*86400000)return 'Young or undated pool'
  for(const t of [p.a,p.b]){
-  if(t===base)continue
+  if(t===base||t===bnb)continue
   const q=profiles.get(t)
   if(!q||!(q.cap>0)||!Number.isFinite(q.change))return 'Missing cap or movement'
   if(q.cap>1e8)return 'Above $100m cap'
@@ -155,11 +155,11 @@ let factoryCursor=0,turn=0
 
 async function explore(keys){
  const calls=[]
- const hubs=[...new Set([...poolMap.values()].filter(p=>p.dex.startsWith('Pancake')).map(p=>p.a===base?p.b:p.a).filter(t=>!majorAddresses.has(t)))]
+ const hubs=[bnb,...new Set([...poolMap.values()].filter(p=>p.dex.startsWith('Pancake')).map(p=>p.a===base?p.b:p.a).filter(t=>!majorAddresses.has(t)))]
  if(!hubs.length)return
  for(let i=0;i<4;i++){
   const token=keys[factoryCursor++%keys.length]
-  for(const dex of Object.values(labels))for(const hub of [hubs[(factoryCursor+i)%hubs.length]]){
+  for(const dex of Object.values(labels))for(const hub of new Set([bnb,hubs[(factoryCursor+i)%hubs.length]])){
    if(hub!==token)calls.push([dexes[dex][0],'e6a43905'+word(token)+word(hub)])
   }
  }
@@ -187,12 +187,28 @@ async function enumerate(){
   fs.renameSync(checkpoint+'.tmp',checkpoint)
  }
 }
+// Seek the missing USDT endpoints directly for new smaller-venue assets.
+let endpointCursor=0
+async function connect(){
+ const tokens=[...new Set([...poolMap.values()].filter(p=>!p.dex.startsWith('Pancake')).flatMap(p=>[p.a,p.b]).filter(t=>t!==base&&!majorAddresses.has(t)))]
+ if(!tokens.length)return
+ const calls=[]
+ for(let i=0;i<Math.min(5,tokens.length);i++){
+  const t=tokens[endpointCursor++%tokens.length],pair=word(base)+word(t)
+  calls.push([dexes['Pancake V2'][0],'e6a43905'+pair])
+  for(const fee of [100,500,2500,10000])calls.push([dexes['Pancake V3'][0],'1698ee82'+pair+word(fee)])
+ }
+ const ids=(await batch(calls,'latest')).filter(x=>x.length===66&&BigInt(x)>0n).map(x=>'0x'+x.slice(-40)).filter(x=>!poolMap.has(x))
+ if(ids.length)await group(ids)
+}
 async function refresh(){
  const list=[...poolMap.values()].sort((a,b)=>a.seen-b.seen)
  const keys=[...queue]
  if(list.length&&Date.now()-list[0].seen>180000){
   await group(list.slice(0,25).map(p=>p.id))
- }else if(++turn%2===0){
+ }else if(++turn%7===1){
+  await connect()
+ }else if(turn%2===0){
   for(let i=0;i<3;i++){await enumerate();await new Promise(r=>setTimeout(r,400))}
  }else if(turn%3===0){
   await explore(keys)
@@ -261,7 +277,9 @@ async function advance(list){
  try{
   const counts=new Map()
   for(const p of list)for(const t of [p.a,p.b])counts.set(t,(counts.get(t)||0)+1)
-  const todo=[...counts.keys()].filter(t=>!blocked.has(t)&&!(risk.get(t)?.until>Date.now())).sort((a,b)=>counts.get(b)-counts.get(a))
+  const priority=new Set(list.filter(p=>!p.dex.startsWith('Pancake')&&p.a!==base&&p.b!==base&&p.cap>0&&p.cap<=1e8&&Math.abs(p.change)<=10).flatMap(p=>[p.a,p.b]))
+  priority.add(base);priority.add(bnb)
+  const todo=[...counts.keys()].filter(t=>!blocked.has(t)&&!(risk.get(t)?.until>Date.now())).sort((a,b)=>Number(priority.has(b))-Number(priority.has(a))||counts.get(b)-counts.get(a))
   for(const t of todo.slice(0,3)){
    await screen(t)
    await new Promise(r=>setTimeout(r,2400))
@@ -273,7 +291,7 @@ async function advance(list){
  }finally{screening=false}
 }
 const good=t=>!blocked.has(t)&&risk.get(t)?.ok&&risk.get(t).until>Date.now()
-async function snapshot(){
+async function snapshot(header){
  await updateRanks()
  if(!ready){
   if(await rpc(primary,'eth_chainId')!=='0x38')throw Error('Wrong chain')
@@ -283,11 +301,11 @@ async function snapshot(){
   refreshAt=Date.now()+2500
   task=refresh().catch(e=>{warning=e.message}).finally(()=>{task=null})
  }
- const tag=await rpc(primary,'eth_blockNumber')
+ const tag=header?.number||await rpc(primary,'eth_blockNumber')
  if(!poolMap.has(pricePair))await group([pricePair])
  const list=[...poolMap.values()].map(p=>({...p}))
  advance(list).catch(()=>{warning="Token report cache unavailable"})
- const [raw,price,head]=await Promise.all([readPools(list,tag,primary),rpc(primary,'eth_gasPrice'),rpc(primary,'eth_getBlockByNumber',tag,false)])
+ const [raw,price,head]=await Promise.all([readPools(list,tag,primary),rpc(primary,'eth_gasPrice'),header||rpc(primary,'eth_getBlockByNumber',tag,false)])
  if(!head.hash||Math.abs(Date.now()/1000-Number(head.timestamp))>20)throw Error('Stale chain data')
  const screened=raw.filter(p=>good(p.a)&&good(p.b))
  const profiles=new Map(),now=Date.now()
@@ -296,7 +314,7 @@ async function snapshot(){
  for(const p of list)reasons.set(p.id,'Stale or unavailable on chain')
  const pools=[]
  for(const p of raw){
-  const why=p.a===base&&p.b===bnb?'Gas or simulation only':policy(p,profiles,ranking,now)
+  const why=p.a===base&&p.b===bnb&&!p.dex.startsWith('Pancake')?'Gas or simulation only':policy(p,profiles,ranking,now)
   const pending=[p.a,p.b].some(t=>!blocked.has(t)&&!(risk.get(t)?.until>now))
   const decision=why||(pending?'Awaiting token check':!good(p.a)||!good(p.b)?'Security failed or unavailable':p.dex.startsWith('Pancake')?'Eligible endpoints':'Eligible smaller pools')
   reasons.set(p.id,decision)
@@ -311,13 +329,45 @@ async function snapshot(){
   pairs.get(k).add(p.dex.startsWith('Pancake')?'Pancake':p.dex)
  }
  for(const p of pools)p.shared=pairs.get(p.a+p.b).size>=2
- return {pools,screened,breakdown,rankedAt:ranking?.at,marketCount:raw.length,crossPairs:[...pairs.values()].filter(d=>d.size>=2).length,...gasInfo(raw,BigInt(price)),block:Number(tag),hash:head.hash,time:Number(head.timestamp)*1000,discovered:found.size,warning}
+ return {received:header?.received,pools,screened,breakdown,rankedAt:ranking?.at,marketCount:raw.length,crossPairs:[...pairs.values()].filter(d=>d.size>=2).length,...gasInfo(raw,BigInt(price)),block:Number(tag),hash:head.hash,time:Number(head.timestamp)*1000,discovered:found.size,warning}
+}
+// The deployed QuoterV2 runs the actual V3 swap including initialized tick traversal.
+const quoter='0xb048bbc1ee6b733fffcfb9e9cef7375518e25997'
+async function exact(p,forward,n,tag,url){
+ const args=[forward?p.a:p.b,forward?p.b:p.a,n,p.ppm,0]
+ const data='0xc6a5026a'+args.map(word).join('')
+ const result=await rpc(url,'eth_call',{to:quoter,data},tag)
+ if(result.length!==258)throw Error('Malformed V3 quote')
+ return read(result)
+}
+async function search(snap,stats){
+ const {rank}=require('./engine')
+ const v3=snap.pools.filter(p=>p.v3)
+ // Exclude isolated V3 endpoints from the crossing work queue.
+ const connected=new Set(snap.pools.filter(p=>!p.dex.startsWith('Pancake')).flatMap(p=>[p.a,p.b]))
+ for(const p of v3)if(connected.has(p.a===base?p.b:p.a)){p.pending=new Map();p.exact=new Map()}
+ let rows=rank(snap.pools,snap.gas,snap.bnbPrice,stats)
+ stats.crossings=0;stats.unpriced=0
+ // Only endpoints can be V3. A second pass can expose a crossing on the exit.
+ for(let pass=0;pass<2;pass++){
+  const pending=v3.flatMap(p=>[...(p.pending||[])].map(([key,q])=>({p,key,...q})))
+  if(!pending.length)break
+  for(const p of v3)p.pending?.clear()
+  stats.unpriced+=Math.max(0,pending.length-8)
+  await Promise.all(pending.slice(0,8).map(async({p,key,forward,n})=>{
+   try{p.exact.set(key,await exact(p,forward,n,'0x'+snap.block.toString(16),primary));stats.crossings++}
+   catch{stats.unpriced++;p.exact.set(key,0n)}
+  }))
+  rows=rank(snap.pools,snap.gas,snap.bnbPrice,stats)
+ }
+ if(v3.some(p=>p.limited||p.pending?.size))stats.truncated=true
+ return rows
 }
 async function verify(snap,row){
  const tag='0x'+snap.block.toString(16)
  const benchmark=snap.screened.find(p=>p.id===pricePair)
  if(!benchmark||row.route.some(p=>!good(p.a)||!good(p.b)))return null
- const list=[...new Set([...row.route,benchmark])]
+ const list=[...new Map([...row.route,benchmark].map(p=>[p.id,p])).values()]
  const [head,chain,price]=await Promise.all([rpc(secondary,'eth_getBlockByNumber',tag,false),rpc(secondary,'eth_chainId'),rpc(secondary,'eth_gasPrice')])
  if(chain!=='0x38'||head.hash!==snap.hash)throw Error('Chain disagreement')
  let current,previous
@@ -326,14 +376,30 @@ async function verify(snap,row){
   const pools=samples[i]
   const {gas,bnbPrice}=gasInfo(pools,BigInt(price)>snap.gas?BigInt(price):snap.gas)
   if(i===0&&list.some(p=>!pools.some(q=>q.id===p.id&&q.x===p.x&&q.y===p.y&&q.ppm===p.ppm)))throw Error('Pool disagreement')
+  let token=base,n=row.start
+  for(const src of row.route){
+   const p=pools.find(x=>x.id===src.id)
+   if(!p)return null
+   const forward=p.a===token
+   let amount=quote(p,forward,n)
+   if(p.v3){
+    const full=await exact(p,forward,n,'0x'+(snap.block-i).toString(16),secondary)
+    if(amount&&amount!==full)throw Error('V3 quote divergence')
+    p.exact=new Map([[forward+':'+n,full]])
+    amount=full
+   }
+   if(!amount)return null
+   n=amount;token=forward?p.b:p.a
+  }
   const test=reprice(row,pools,row.start,gas,bnbPrice)
+  if(!i&&test?.out!==row.out)return null
   if(!test||test.net<unit/200n||previous&&(test.net*5n<previous.net*4n||test.net*4n>previous.net*5n))return null
   if(!i)current=test
   previous=test
  }
  return Date.now()-snap.time<12000?current:null
 }
-module.exports={policy,clears,snapshot,verify,parse,readPools,gasInfo,batch}
+module.exports={search,exact,policy,clears,snapshot,verify,parse,readPools,gasInfo,batch}
 const probe=require('./probe.json')
 const {quote}=require('./engine')
 async function simulate(snap,row){
@@ -341,9 +407,9 @@ async function simulate(snap,row){
  if(!seed)throw Error('No independent simulation funding pool')
  const value=seed.y*row.start*1000000n/((seed.x-row.start)*BigInt(1000000-seed.ppm))+1n
  const outputs=[]
- let flags=0,asset=base,amount=row.start
+ let flags=0n,asset=base,amount=row.start
  for(const [i,p] of row.route.entries()){
-  if(p.v3)flags|=1<<i
+  if(p.v3)flags|=1n<<BigInt(i)
   amount=quote(p,p.a===asset,amount)
   outputs.push(amount)
   asset=p.a===asset?p.b:p.a
@@ -354,6 +420,8 @@ async function simulate(snap,row){
  const overrides={[from]:{balance:'0x'+(value+unit).toString(16)},[to]:{code:probe.code}}
  const tag='0x'+snap.block.toString(16)
  const result=await rpc(primary,'eth_call',{from,to,value:'0x'+value.toString(16),data,gas:'0x3d0900'},tag,overrides)
+ const canonical=await rpc(primary,'eth_getBlockByNumber',tag,false)
+ if(canonical.hash!==snap.hash||Date.now()-snap.time>12000)throw Error('Stale or reorganized simulation')
  if(result.length!==130||read(result)!==row.out)throw Error('Simulation output mismatch')
  const used=read(result,1)
  const gas=(used+95000n)*snap.gas*13n*snap.bnbPrice/(10n*unit)
@@ -361,3 +429,47 @@ async function simulate(snap,row){
  return {gasUnits:Number(used),net:Number(row.out-row.start-cost-row.start/1000n)/1e18}
 }
 module.exports.simulate=simulate
+
+// Keep at most one in-flight scan and one pending head. Reconnect on silence.
+function follow(scan){
+ let socket,watch,retry,busy=false,next=null,closed=false
+ async function drain(header){
+  if(closed)return
+  if(busy){if(header)next=header;return}
+  busy=true
+  try{await scan(header)}finally{
+   busy=false
+   if(next&&!closed){const h=next;next=null;void drain(h)}
+  }
+ }
+ function connect(){
+  if(closed)return
+  const ws=socket=new WebSocket('wss://bsc-rpc.publicnode.com')
+  let sub
+  function reset(){
+   clearTimeout(watch)
+   watch=setTimeout(()=>{ws.close();void drain(null)},6000)
+  }
+  reset()
+  ws.onopen=()=>ws.send(JSON.stringify({jsonrpc:'2.0',id:1,method:'eth_subscribe',params:['newHeads']}))
+  ws.onmessage=ev=>{
+   if(closed||ws!==socket)return
+   let r
+   try{r=JSON.parse(ev.data)}catch{return}
+   if(r.id===1){sub=r.result;return}
+   const h=r.params?.result
+   if(!sub||r.params?.subscription!==sub||!h?.hash||!h.number||!h.timestamp)return
+   reset()
+   void drain({...h,received:Date.now()})
+  }
+  ws.onerror=()=>ws.close()
+  ws.onclose=()=>{
+   clearTimeout(watch)
+   if(!closed)retry=setTimeout(()=>{void drain(null);connect()},2500)
+  }
+ }
+ void drain(null)
+ connect()
+ return ()=>{closed=true;clearTimeout(watch);clearTimeout(retry);socket?.close()}
+}
+module.exports.follow=follow

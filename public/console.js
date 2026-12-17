@@ -18,7 +18,7 @@ function line(label,detail,stamp){
  if(stamp)n.append(tag('small',stamp))
  return n
 }
-$('rules').replaceChildren(...[['Universe','USDT endpoints only · top 10 coin symbols and BSC DEX groups excluded between endpoints'],['Small coins','Reported cap ≤ $100m · absolute 24h move ≤ 10% · pool age ≥ 30 days'],['Liquidity','≥ $10,000 per pool'],['Volume','≥ $1,000 over 24 hours'],['Sizes','0.5, 1, 2, 3 and 4.9 USDT'],['Swap fee','Pancake V2 0.25% · V3 on-chain fee · ApeSwap and BabySwap 0.20% · Biswap and NomiSwap read swapFee · KnightSwap and SafeSwap 0.20% · Swych 0.25% · DinosaurEggs and Sushi 0.30%'],['Net floor','0.005 USDT after gas and 0.1% buffer'],['Token screen','GoPlus · open source, zero reported buy and sell taxes, no known honeypot'],['Stability','3 consecutive blocks · 80–125% of previous net'],['Validation','Independent BSC RPC checks the best qualifying quote over three blocks']].map(a=>line(...a)))
+$('rules').replaceChildren(...[['Universe','PancakeSwap USDT endpoints · WBNB allowed in transit · other major coins and top BSC DEX groups excluded'],['Small coins','Reported cap ≤ $100m · absolute 24h move ≤ 10% · pool age ≥ 30 days'],['Liquidity','≥ $10,000 per pool'],['Volume','≥ $1,000 over 24 hours'],['Sizes','0.5, 1, 2, 3 and 4.9 USDT'],['Swap fee','Pancake V2 0.25% · V3 on-chain fee · ApeSwap and BabySwap 0.20% · Biswap and NomiSwap read swapFee · KnightSwap and SafeSwap 0.20% · Swych 0.25% · DinosaurEggs and Sushi 0.30%'],['Net floor','0.005 USDT after gas and 0.1% buffer'],['Token screen','GoPlus · open source, zero reported buy and sell taxes, no known honeypot'],['Stability','3 consecutive blocks · 80–125% of previous net'],['Validation','Independent BSC RPC checks the best qualifying quote over three blocks']].map(a=>line(...a)))
 function graph(points){
  const svg=$('chart');svg.replaceChildren()
  function path(d,stroke,width=1){
@@ -84,19 +84,22 @@ function render(s){
  const box=$('coverage')
  if(c){
   box.replaceChildren(
+   line('Block feed',c.feed+(c.elapsed!=null?' · '+c.elapsed+' ms from receipt to result':'')+' · '+s.totals.missed.toLocaleString()+' skipped heights · '+s.totals.errors+' scan errors'),
+   line('Route lengths',Object.entries(c.lengths).map(([h,n])=>h+' swaps × '+n).join(' · ')||'Waiting for a closed cycle'),
+   line('Search', (c.truncated?'Work budget reached':'Within work budget')+' · '+c.crossings+' crossing quotes · '+c.unpriced+' unavailable'),
    line('Pools',c.monitored+' eligible · '+c.small+' on smaller DEXs · '+c.participating+' in a USDT cycle'),
    line('Cross-DEX',c.crossPairs+' token pairs on multiple venues · '+c.marketCount+' pools before token screening'),
    line('All routes',c.paths.toLocaleString()+' paths · '+c.strict.toLocaleString()+' size quotes · '+c.positive+' positive · '+c.qualified+' clear the floor'),
    line('Discovery',c.smallUsed+' smaller pools in cycles · '+(c.monitored-c.small)+' PancakeSwap endpoints · '+Math.max(0,100-c.small)+' more smaller pools needed'),
    line('Sizing',c.refined+' shortlisted paths optimized from 0.50 to 4.90 USDT'),
-   line('Signals',s.totals.verified+' above floor after simulation in '+s.totals.blocks.toLocaleString()+' blocks · '+c.discovered.toLocaleString()+' pair records screened')
+   line('Signals',s.totals.checked+' stability checks · '+s.totals.simulated+' simulations · '+s.totals.verified+' distinct passes in '+s.totals.blocks.toLocaleString()+' blocks · '+c.discovered.toLocaleString()+' pair records screened')
   )
   const audit=$('audit')
   audit.replaceChildren(...Object.entries(c.breakdown||{}).sort((a,b)=>b[1]-a[1]).map(([why,count])=>line(why,count.toLocaleString())))
   if(!c.rankedAt||Date.now()-c.rankedAt>3600000)box.append(line('Rank check','Unavailable · eligibility paused'))
   const sim=s.simulation
   if(sim)box.append(line('Last simulation',sim.ok?sim.label+' · '+fmt(sim.net)+' USDT net · '+sim.gasUnits.toLocaleString()+' swap gas':sim.reason,'Block '+sim.block))
-  put('wideNote',(c.warning?c.warning+' · ':'')+'Every route starts and ends on PancakeSwap and uses a smaller DEX. Only smaller DEXs can connect the two USDT endpoints. Counts repeat over time. Simulation uses a temporary balance. Nothing is broadcast.')
+  put('wideNote',(c.warning?c.warning+' · ':'')+'Every route starts and ends on PancakeSwap and uses a smaller DEX. Only smaller DEXs can connect the two USDT endpoints. Size quotes repeat. Matching signal directions within two blocks count once. Simulation uses a temporary balance. Nothing is broadcast.')
  }else{$('audit').replaceChildren();box.textContent='Waiting for a fresh block';put('wideNote','')}
  graph(s.points);routes();markets()
  for(const [id,n] of [['latest',3],['history',400]]){

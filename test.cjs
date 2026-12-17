@@ -20,6 +20,21 @@ mixed.splice(2,0,{...mixed[1],id:4,dex:'Pancake V3',a:'Z',b:'Y'})
 assert.equal(rank(mixed,0n,unit).length,0)
 mixed[2].dex='Biswap'
 assert.equal(rank(mixed,0n,unit).length,2)
+const {bnb}=require('./engine')
+const long=fixture()
+long.splice(1,1,...['X','A','B',bnb,'C','D'].map((a,i)=>({...fixture()[1],a,b:['A','B',bnb,'C','D','Y'][i],id:10+i})))
+const metrics={}
+assert.equal(rank(long,0n,unit,metrics)[0].route.length,8)
+assert.equal(metrics.lengths[8],2)
+assert.equal(rank(long.map((p,i)=>i===4?{...p,dex:'Pancake V2'}:p),0n,unit).length,0)
+const loop=fixture()
+loop[0].b=bnb
+loop[1].a=bnb
+loop[2].a=bnb
+loop.splice(2,0,{...loop[1],id:4,dex:'Biswap'})
+assert(rank(loop,0n,unit).some(r=>r.route.length===4))
+loop[2].id=loop[1].id
+assert.equal(rank(loop,0n,unit).length,0)
 const bad=fixture();bad[0].dex='BabySwap'
 assert.equal(rank(bad,0n,unit).length,0)
 assert(rank(fixture(),100000000000n,400n*unit)[0].net<0n)
@@ -41,6 +56,8 @@ const meta={cap:3000000,change:-3},caps=new Map([['X',meta],['Y',meta]])
 const small={...fixture()[1],created:now-31*86400000}
 const filter=(p=small,data=caps,r=ranks)=>market.policy(p,data,r,now)
 assert.equal(filter(),'')
+assert.equal(filter({...small,b:bnb}),'')
+assert.equal(filter({...small,a:base,b:bnb,dex:'Pancake V2'}),'')
 for(const symbol of ['BTCB','WBNB','ETH','AAA'])assert(filter({...small,names:{X:symbol,Y:'Y'}}))
 assert(filter({...small,dex:'Large'}))
 assert(filter({...small,created:now}))
@@ -51,11 +68,11 @@ for(const m of [{cap:100000001},{change:11},{change:-11}])assert(filter(small,ne
 assert(!market.clears({buy_tax:'0.02',sell_tax:'0',is_honeypot:'0',is_open_source:'1'}))
 assert(!market.clears({}))
 assert(rows.every(r=>r.start>=unit/2n&&r.start<=49n*unit/10n))
-market.snapshot=async()=>({block:++i,pools:fixture(),gas:1000000n,bnbPrice:400n*unit})
+market.snapshot=async()=>({hash:'mock'+i,block:++i,pools:fixture(),gas:1000000n,bnbPrice:400n*unit})
 market.verify=async(_,r)=>{verified++;return r}
 market.simulate=async()=>({net:verified>2?0.02:-0.01,gasUnits:320000})
 require('node:http').createServer=fn=>({listen(port,host,ready){handler=fn;ready()}})
-global.setTimeout=fn=>callback=fn
+market.follow=fn=>{callback=fn;fn();return ()=>{}}
 require('./server.cjs')
 function post(action,origin='http://127.0.0.1:8794'){
  let status
@@ -72,6 +89,9 @@ async function test(){
  await callback()
  assert.equal(verified,3)
  assert.equal(read().events[0].type,'Simulated signal')
+ await callback()
+ assert.equal(read().totals.verified,1)
+ assert.equal(read().signals.length,1)
  const pending=callback()
  assert.equal(post('stop'),200)
  await pending

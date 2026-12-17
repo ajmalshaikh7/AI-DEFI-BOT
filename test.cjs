@@ -33,7 +33,21 @@ process.env.DATA_DIR=fs.mkdtempSync(path.join(os.tmpdir(),'relay-check-'))
 const read=()=>JSON.parse(fs.readFileSync(path.join(process.env.DATA_DIR,'bsc-state.json')))
 const market=require('./market')
 let i=0,verified=0,handler,callback
-assert(market.clears({buy_tax:'0',sell_tax:'0',is_honeypot:'0',is_open_source:'1'}))
+const clean={buy_tax:'0',sell_tax:'0',is_honeypot:'0',is_open_source:'1',cannot_buy:'0',is_blacklisted:'0',transfer_pausable:'0',owner_change_balance:'0',slippage_modifiable:'0',hidden_owner:'0',can_take_back_ownership:'0',selfdestruct:'0',personal_slippage_modifiable:'0',is_proxy:'0',is_mintable:'0'}
+assert(market.clears(clean))
+for(const patch of [{is_mintable:'1'},{is_proxy:'1'},{selfdestruct:undefined},{sell_tax:'0.01'}])assert(!market.clears({...clean,...patch}))
+const now=Date.now(),ranks={at:now,coins:['aaa'],venues:['large']}
+const meta={cap:3000000,change:-3},caps=new Map([['X',meta],['Y',meta]])
+const small={...fixture()[1],created:now-31*86400000}
+const filter=(p=small,data=caps,r=ranks)=>market.policy(p,data,r,now)
+assert.equal(filter(),'')
+for(const symbol of ['BTCB','WBNB','ETH','AAA'])assert(filter({...small,names:{X:symbol,Y:'Y'}}))
+assert(filter({...small,dex:'Large'}))
+assert(filter({...small,created:now}))
+assert(filter(small,new Map()))
+assert(filter(small,caps,null))
+assert(filter(small,caps,{...ranks,at:now-3700000}))
+for(const m of [{cap:100000001},{change:11},{change:-11}])assert(filter(small,new Map([...caps,['X',{...meta,...m}]])))
 assert(!market.clears({buy_tax:'0.02',sell_tax:'0',is_honeypot:'0',is_open_source:'1'}))
 assert(!market.clears({}))
 assert(rows.every(r=>r.start>=unit/2n&&r.start<=49n*unit/10n))

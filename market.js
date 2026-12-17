@@ -8,11 +8,15 @@ const dexes={
  NomiSwap:['0xd6715a8be3944ec72738f0bfdc739d48c3c29349',null],
  ApeSwap:['0x0841bd0b734e4f5853f0dd8d7ea041c241fb0da6',2000],
  BabySwap:['0x86407bea2078ea5f5eb5a52b2caa963bc1f889da',2000],
+ KnightSwap:['0xf0bc2e21a76513aa7cc2730c7a1d6dee0790751f',2000],
+ Swych:['0x80f112cd8ac529d6993090a0c9a04e01d495bfbf',2500],
+ DinosaurEggs:['0x73d9f93d53505cb8c4c7f952ae42450d9e859d10',3000],
+ SafeSwap:['0x4d05d0045df5562d6d52937e93de6ec1fecdad21',2000],
  Sushi:['0xc35dadb65012ec5796536bd9864ed8773abc74c4',3000]
 }
-const labels={biswap:'Biswap',nomiswap:'NomiSwap',apeswap:'ApeSwap',babyswap:'BabySwap',sushiswap:'Sushi'}
+const labels={knightswap:'KnightSwap',swych:'Swych',dinosaureggs:'DinosaurEggs',safemoonswap:'SafeSwap',biswap:'Biswap',nomiswap:'NomiSwap',apeswap:'ApeSwap',babyswap:'BabySwap',sushiswap:'Sushi'}
 const seed=require('./seed.json')
-const poolMap=new Map(),verified=new Set(),found=new Set(),queue=new Set(seed.tokens)
+const poolMap=new Map(),verified=new Set(),found=new Map(),queue=new Set(seed.tokens)
 let cursor=0,seq=0,task,refreshAt=0,warning='',ready=false
 const word=n=>BigInt(n).toString(16).padStart(64,'0')
 const read=(s,i=0)=>BigInt('0x'+s.slice(2+64*i,66+64*i))
@@ -50,24 +54,66 @@ async function batch(calls,tag,url=primary){
  return (await Promise.all(tasks)).flat()
 }
 const address=s=>/^0x[0-9a-f]{40}$/.test(s)
+const normalize=s=>String(s).toLowerCase().replace(/[^a-z0-9]/g,'')
+const excluded=new Set('btc btcb wbtc eth beth weth bnb wbnb usdc xrp sol trx hype figrheloc doge ada busd dai fdusd usdt'.split(' '))
+const majorAddresses=new Set([bnb,'0x2170ed0880ac9a755fd29b2688956bd959f933f8','0x7130d2a12b9bcbfae4f2634d864a1ee1ce3ead9c'])
+let ranking=null,retry=0
+async function updateRanks(){
+ if(Date.now()<retry)return
+ retry=Date.now()+120000
+ try{
+  const [coins,venues]=await Promise.all([
+   get('https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=10&page=1'),
+   get('https://api.llama.fi/overview/dexs/BSC?excludeTotalDataChart=true&excludeTotalDataChartBreakdown=true')
+  ])
+  const totals=new Map()
+  for(const p of venues.protocols)if(p.category==='Dexs'&&p.total24h>0){
+   const k=normalize(p.parentProtocol?.replace('parent#','')||p.name)
+   totals.set(k,(totals.get(k)||0)+Number(p.total24h))
+  }
+  if(coins.length!==10||totals.size<10)throw Error('Incomplete ranks')
+  ranking={at:Date.now(),coins:coins.map(p=>normalize(p.symbol)),venues:[...totals].sort((a,b)=>b[1]-a[1]).slice(0,10).map(x=>x[0])}
+  retry=Date.now()+1800000
+ }catch{warning='Market ranks unavailable'}
+}
+function policy(p,profiles,ranks,now){
+ if(!ranks||now-ranks.at>3600000)return 'Rank data missing'
+ if(!p.dex.startsWith('Pancake')&&ranks.venues.some(v=>v.startsWith(normalize(p.dex))||normalize(p.dex).startsWith(v)))return 'Top venue'
+ for(const t of [p.a,p.b]){
+  if(t===base)continue
+  const symbol=normalize(p.names[t].split('·')[0])
+  if(majorAddresses.has(t)||excluded.has(symbol)||ranks.coins.includes(symbol))return 'Major or excluded coin'
+ }
+ if(!Number.isFinite(p.created)||now-p.created<30*86400000)return 'Young or undated pool'
+ for(const t of [p.a,p.b]){
+  if(t===base)continue
+  const q=profiles.get(t)
+  if(!q||!(q.cap>0)||!Number.isFinite(q.change))return 'Missing cap or movement'
+  if(q.cap>1e8)return 'Above $100m cap'
+  if(Math.abs(q.change)>10)return 'Daily move above 10%'
+ }
+ return ''
+}
 function parse(row){
  if(row.chainId!=='bsc')return
  const dex=row.dexId==='pancakeswap'?(row.labels?.includes('v2')?'Pancake V2':row.labels?.includes('v3')?'Pancake V3':null):labels[row.dexId]
- if(!Object.hasOwn(dexes,dex))return
+ const reject=reason=>{found.set(row.pairAddress.toLowerCase(),reason);return undefined}
+ if(!Object.hasOwn(dexes,dex))return reject('Unsupported DEX or model')
  const id=row.pairAddress.toLowerCase(),u=row.baseToken.address.toLowerCase(),v=row.quoteToken.address.toLowerCase()
  const [a,b]=[u,v].sort()
- if(![id,a,b].every(address)||a===b)return
- if(dex.startsWith('Pancake')&&a!==base&&b!==base)return
- if(!dex.startsWith('Pancake')&&(a===base||b===base)&&!(a===base&&b===bnb))return
+ if(![id,a,b].every(address)||a===b)return reject('Invalid address')
+ if(dex.startsWith('Pancake')&&a!==base&&b!==base)return reject('Pancake non-USDT')
+ if(!dex.startsWith('Pancake')&&(a===base||b===base)&&!(a===base&&b===bnb))return reject('Smaller DEX USDT pair')
  const label=(t,z)=>t===base?'USDT':t===bnb?'WBNB':String(z).replace(/[^a-zA-Z0-9._-]/g,'').slice(0,12)+'·'+t.slice(2,6)
  const depth=Number(row.liquidity?.usd),volume=Number(row.volume?.h24)
- if(!Number.isFinite(depth)||!Number.isFinite(volume)||depth<10000||volume<1000){poolMap.delete(id);return}
- return {dex,id,a,b,depth,volume,v3:dex==='Pancake V3',names:{[u]:label(u,row.baseToken.symbol),[v]:label(v,row.quoteToken.symbol)},seen:Date.now()}
+ if(!Number.isFinite(depth)||!Number.isFinite(volume)||depth<10000||volume<1000){poolMap.delete(id);return reject(!(depth>=10000)?'Liquidity below floor or missing':'Volume below floor or missing')}
+ found.set(id,'Factory or fee check pending/failed')
+ return {token:u,created:row.pairCreatedAt,cap:row.marketCap,change:row.priceChange?.h24,dex,id,a,b,depth,volume,v3:dex==='Pancake V3',names:{[u]:label(u,row.baseToken.symbol),[v]:label(v,row.quoteToken.symbol)},seen:Date.now()}
 }
 async function ingest(rows){
  const list=[]
  for(const row of rows){
-  if(row.pairAddress)found.add(row.pairAddress.toLowerCase())
+  if(!row.pairAddress||row.chainId!=='bsc')continue
   const p=parse(row)
   if(!p)continue
   const key=[p.id,p.a,p.b,p.dex].join('/')
@@ -93,6 +139,7 @@ async function ingest(rows){
 const api='https://api.dexscreener.com/'
 async function group(ids){
  const r=await get(api+'latest/dex/pairs/bsc/'+ids.join(','))
+ for(const id of ids)if(!found.has(id))found.set(id,'No index record')
  if(!r.pairs?.length)return
  await ingest(r.pairs)
 }
@@ -105,12 +152,14 @@ async function init(){
 }
 // Rotate token addresses across smaller factories, including pairs missing from token leaders.
 let factoryCursor=0,turn=0
-const hubs=[bnb,base,'0x2170ed0880ac9a755fd29b2688956bd959f933f8','0x7130d2a12b9bcbfae4f2634d864a1ee1ce3ead9c']
+
 async function explore(keys){
  const calls=[]
- for(let i=0;i<5;i++){
+ const hubs=[...new Set([...poolMap.values()].filter(p=>p.dex.startsWith('Pancake')).map(p=>p.a===base?p.b:p.a).filter(t=>!majorAddresses.has(t)))]
+ if(!hubs.length)return
+ for(let i=0;i<4;i++){
   const token=keys[factoryCursor++%keys.length]
-  for(const dex of Object.values(labels))for(const hub of hubs){
+  for(const dex of Object.values(labels))for(const hub of [hubs[(factoryCursor+i)%hubs.length]]){
    if(hub!==token)calls.push([dexes[dex][0],'e6a43905'+word(token)+word(hub)])
   }
  }
@@ -144,14 +193,14 @@ async function refresh(){
  if(list.length&&Date.now()-list[0].seen>180000){
   await group(list.slice(0,25).map(p=>p.id))
  }else if(++turn%2===0){
-  await enumerate()
+  for(let i=0;i<3;i++){await enumerate();await new Promise(r=>setTimeout(r,400))}
  }else if(turn%3===0){
   await explore(keys)
  }else{
   const token=keys[cursor++%keys.length]
   await ingest(await get(api+'token-pairs/v1/bsc/'+token))
  }
- for(const p of list)if(Date.now()-p.seen>600000)poolMap.delete(p.id)
+ for(const p of list)if(Date.now()-p.seen>600000){poolMap.delete(p.id);found.set(p.id,'Expired metadata')}
  warning=''
 }
 async function readPools(list,tag,url){
@@ -187,10 +236,12 @@ function gasInfo(pools,price){
 }
 const blocked=new Set(['0x85e43bf8faaf04ceddcd03d6c07438b72606a988'])
 const fs=require('node:fs')
-const cache=process.env.DATA_DIR&&require('node:path').join(process.env.DATA_DIR,'token-checks.json')
+const cache=process.env.DATA_DIR&&require('node:path').join(process.env.DATA_DIR,'small-token-checks.json')
 const risk=new Map(cache&&fs.existsSync(cache)?JSON.parse(fs.readFileSync(cache,'utf8')):[])
-function clears(t){
+function clears(t,token){
  return !!t&&t.is_open_source==='1'&&t.is_honeypot==='0'&&t.buy_tax==='0'&&t.sell_tax==='0'&&
+ ['cannot_buy','is_blacklisted','transfer_pausable','owner_change_balance','slippage_modifiable','hidden_owner','can_take_back_ownership','selfdestruct','personal_slippage_modifiable','is_proxy'].every(k=>t[k]==='0')&&
+ (token===base||token===bnb||t.is_mintable==='0')&&
  !['cannot_sell_all','transfer_pausable','is_blacklisted','is_mintable_by_anyone','hidden_owner','can_take_back_ownership'].some(k=>t[k]==='1')
 }
 async function screen(token){
@@ -198,7 +249,7 @@ async function screen(token){
   const r=await get('https://api.gopluslabs.io/api/v1/token_security/56?contract_addresses='+token)
   const data=r.result?.[token]
   if(!data)throw Error('No token report')
-  risk.set(token,{ok:clears(data),until:Date.now()+1800000})
+  risk.set(token,{ok:clears(data,token),until:Date.now()+1800000})
  }catch{
   risk.set(token,{ok:false,until:Date.now()+120000})
  }
@@ -223,6 +274,7 @@ async function advance(list){
 }
 const good=t=>!blocked.has(t)&&risk.get(t)?.ok&&risk.get(t).until>Date.now()
 async function snapshot(){
+ await updateRanks()
  if(!ready){
   if(await rpc(primary,'eth_chainId')!=='0x38')throw Error('Wrong chain')
   await init()
@@ -238,7 +290,20 @@ async function snapshot(){
  const [raw,price,head]=await Promise.all([readPools(list,tag,primary),rpc(primary,'eth_gasPrice'),rpc(primary,'eth_getBlockByNumber',tag,false)])
  if(!head.hash||Math.abs(Date.now()/1000-Number(head.timestamp))>20)throw Error('Stale chain data')
  const screened=raw.filter(p=>good(p.a)&&good(p.b))
- const pools=screened.filter(p=>p.dex.startsWith('Pancake')||p.a!==base&&p.b!==base)
+ const profiles=new Map(),now=Date.now()
+ for(const p of raw)if(!profiles.has(p.token)||profiles.get(p.token).depth<p.depth)profiles.set(p.token,p)
+ const reasons=new Map(found)
+ for(const p of list)reasons.set(p.id,'Stale or unavailable on chain')
+ const pools=[]
+ for(const p of raw){
+  const why=p.a===base&&p.b===bnb?'Gas or simulation only':policy(p,profiles,ranking,now)
+  const pending=[p.a,p.b].some(t=>!blocked.has(t)&&!(risk.get(t)?.until>now))
+  const decision=why||(pending?'Awaiting token check':!good(p.a)||!good(p.b)?'Security failed or unavailable':p.dex.startsWith('Pancake')?'Eligible endpoints':'Eligible smaller pools')
+  reasons.set(p.id,decision)
+  if(decision.startsWith('Eligible'))pools.push(p)
+ }
+ const breakdown={}
+ for(const reason of reasons.values())breakdown[reason]=(breakdown[reason]||0)+1
  const pairs=new Map()
  for(const p of pools){
   const k=p.a+p.b
@@ -246,11 +311,11 @@ async function snapshot(){
   pairs.get(k).add(p.dex.startsWith('Pancake')?'Pancake':p.dex)
  }
  for(const p of pools)p.shared=pairs.get(p.a+p.b).size>=2
- return {pools,screened,marketCount:raw.length,crossPairs:[...pairs.values()].filter(d=>d.size>=2).length,...gasInfo(raw,BigInt(price)),block:Number(tag),hash:head.hash,time:Number(head.timestamp)*1000,discovered:found.size,warning}
+ return {pools,screened,breakdown,rankedAt:ranking?.at,marketCount:raw.length,crossPairs:[...pairs.values()].filter(d=>d.size>=2).length,...gasInfo(raw,BigInt(price)),block:Number(tag),hash:head.hash,time:Number(head.timestamp)*1000,discovered:found.size,warning}
 }
 async function verify(snap,row){
  const tag='0x'+snap.block.toString(16)
- const benchmark=snap.pools.find(p=>p.id===pricePair)
+ const benchmark=snap.screened.find(p=>p.id===pricePair)
  if(!benchmark||row.route.some(p=>!good(p.a)||!good(p.b)))return null
  const list=[...new Set([...row.route,benchmark])]
  const [head,chain,price]=await Promise.all([rpc(secondary,'eth_getBlockByNumber',tag,false),rpc(secondary,'eth_chainId'),rpc(secondary,'eth_gasPrice')])
@@ -268,7 +333,7 @@ async function verify(snap,row){
  }
  return Date.now()-snap.time<12000?current:null
 }
-module.exports={clears,snapshot,verify,parse,readPools,gasInfo,batch}
+module.exports={policy,clears,snapshot,verify,parse,readPools,gasInfo,batch}
 const probe=require('./probe.json')
 const {quote}=require('./engine')
 async function simulate(snap,row){

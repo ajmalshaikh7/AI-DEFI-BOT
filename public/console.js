@@ -18,7 +18,7 @@ function line(label,detail,stamp){
  if(stamp)n.append(tag('small',stamp))
  return n
 }
-$('rules').replaceChildren(...[['Liquidity','≥ $10,000 per pool'],['Volume','≥ $1,000 over 24 hours'],['Sizes','0.5, 1, 2, 3 and 4.9 USDT'],['Swap fee','Pancake V2 0.25% · V3 on-chain fee · ApeSwap and BabySwap 0.20% · Biswap and NomiSwap read swapFee'],['Net floor','0.005 USDT after gas and 0.1% buffer'],['Token screen','GoPlus · open source, zero reported buy and sell taxes, no known honeypot'],['Stability','3 consecutive blocks · 80–125% of previous net'],['Validation','Independent BSC RPC checks the best qualifying quote over three blocks']].map(a=>line(...a)))
+$('rules').replaceChildren(...[['Universe','USDT endpoints only · top 10 coin symbols and BSC DEX groups excluded between endpoints'],['Small coins','Reported cap ≤ $100m · absolute 24h move ≤ 10% · pool age ≥ 30 days'],['Liquidity','≥ $10,000 per pool'],['Volume','≥ $1,000 over 24 hours'],['Sizes','0.5, 1, 2, 3 and 4.9 USDT'],['Swap fee','Pancake V2 0.25% · V3 on-chain fee · ApeSwap and BabySwap 0.20% · Biswap and NomiSwap read swapFee · KnightSwap and SafeSwap 0.20% · Swych 0.25% · DinosaurEggs and Sushi 0.30%'],['Net floor','0.005 USDT after gas and 0.1% buffer'],['Token screen','GoPlus · open source, zero reported buy and sell taxes, no known honeypot'],['Stability','3 consecutive blocks · 80–125% of previous net'],['Validation','Independent BSC RPC checks the best qualifying quote over three blocks']].map(a=>line(...a)))
 function graph(points){
  const svg=$('chart');svg.replaceChildren()
  function path(d,stroke,width=1){
@@ -91,10 +91,13 @@ function render(s){
    line('Sizing',c.refined+' shortlisted paths optimized from 0.50 to 4.90 USDT'),
    line('Signals',s.totals.verified+' above floor after simulation in '+s.totals.blocks.toLocaleString()+' blocks · '+c.discovered.toLocaleString()+' pair records screened')
   )
+  const audit=$('audit')
+  audit.replaceChildren(...Object.entries(c.breakdown||{}).sort((a,b)=>b[1]-a[1]).map(([why,count])=>line(why,count.toLocaleString())))
+  if(!c.rankedAt||Date.now()-c.rankedAt>3600000)box.append(line('Rank check','Unavailable · eligibility paused'))
   const sim=s.simulation
   if(sim)box.append(line('Last simulation',sim.ok?sim.label+' · '+fmt(sim.net)+' USDT net · '+sim.gasUnits.toLocaleString()+' swap gas':sim.reason,'Block '+sim.block))
   put('wideNote',(c.warning?c.warning+' · ':'')+'Every route starts and ends on PancakeSwap and uses a smaller DEX. Only smaller DEXs can connect the two USDT endpoints. Counts repeat over time. Simulation uses a temporary balance. Nothing is broadcast.')
- }else{box.textContent='Waiting for a fresh block';put('wideNote','')}
+ }else{$('audit').replaceChildren();box.textContent='Waiting for a fresh block';put('wideNote','')}
  graph(s.points);routes();markets()
  for(const [id,n] of [['latest',3],['history',400]]){
   const rows=s.events.slice(0,n).map(e=>line(e.type,e.detail,new Date(e.time).toLocaleString()))

@@ -1,0 +1,15 @@
+# Relay console
+
+Gnosis market scanner and operator dashboard. Requires Node 22. No npm install for the console. Run Start.cmd on Windows or node server.cjs. Open http://127.0.0.1:8794 and select Start scanner. Stop scanner cancels subsequent work and discards late responses. The server continues without an open tab and persists the requested state and the latest 400 events and 120 best quote samples. Samples from past sessions are retained. On a fresh volume the worker waits for Start. Run node test.cjs for deterministic offline tests.
+
+Wallet connection is optional and local to the browser. Select Gnosis Chain in an injected wallet. The dashboard requests account visibility and a native balance snapshot only. Disconnect locally clears the displayed account. Remove permissions in the extension to revoke account access. No signing or vault management is exposed by the service. The previous experimental V1.3 wallet application and contract tests are archived in trial/ and excluded from the image. Its session cannot be run or revoked by this console.
+
+Honeyswap and Sushi V2, four token contracts, up to 12 pairs. GeckoTerminal USD screening metadata is cached for five minutes. The engine polls Gnosis and checks the best qualifying candidate on PublicNode after three consecutive stable observations. Net estimates include modeled fees, reserve impact, gas and a buffer. A verified quote is not a transaction or realized profit. The health check only indicates HTTP service health. See Activity for provider errors.
+
+## Private EC2 deployment
+
+Run on a trusted single-user host. The service trusts local users. Do not expose port 8794 publicly. Compose publishes only to loopback. The intended access control is SSH. No AWS credentials, wallet keys or environment secrets go in the repo. The remote requires Linux with Docker Engine, Docker Compose v2 with --wait, tar, curl and an authorized SSH user with Docker permissions. Use a verified host key in known_hosts. Check the instance for existing port or project conflicts first.
+
+From a Git checkout in PowerShell, run ./deploy.ps1 -Target user@host -KeyPath 'path-to-existing-key'. The script ships only the committed runtime files, checks Compose configuration, builds the release on EC2, waits for container health and checks the HTTP endpoint. It creates a revision directory under relay-console/releases. Each release uses project relay-console and retains its named history volume. To roll back, run docker compose up --build -d --wait inside the earlier release directory. To stop the service run docker compose stop. Do not remove the history volume.
+
+For a direct checkout on EC2, use docker compose config -q then docker compose up --build -d --wait. Verify curl --fail http://127.0.0.1:8794/health. To access from your laptop, stop any local service on 8794 and run ssh -N -L 127.0.0.1:8794:127.0.0.1:8794 user@host using your usual SSH identity. Visit http://127.0.0.1:8794. Disconnecting the tunnel does not stop EC2 scanning.

@@ -17,7 +17,23 @@ const dexes={
 }
 const labels={fstswap:'FstSwap',knightswap:'KnightSwap',swych:'Swych',dinosaureggs:'DinosaurEggs',safemoonswap:'SafeSwap',biswap:'Biswap',nomiswap:'NomiSwap',apeswap:'ApeSwap',babyswap:'BabySwap',sushiswap:'Sushi'}
 const seed=require('./seed.json')
-const poolMap=new Map(),verified=new Set(),found=new Map(),queue=new Set(seed.tokens)
+// Recent rejection reasons only. Live pools are counted separately even if the window rolls over.
+const poolMap=new Map(),found=new Map(),seenAt=new Map()
+function record(id,why,now=Date.now()){
+ seenAt.delete(id);seenAt.set(id,now);found.set(id,why)
+ if(seenAt.size>4096){
+  const first=seenAt.keys().next().value
+  seenAt.delete(first);found.delete(first)
+ }
+}
+function expire(now=Date.now()){
+ for(const [id,time] of seenAt){
+  if(now-time<600000)break
+  seenAt.delete(id);found.delete(id)
+ }
+ for(const [id,p] of poolMap)if(now-p.seen>=600000){poolMap.delete(id);seenAt.delete(id);found.delete(id)}
+ for(const [id,r] of risk)if(r.until<=now)risk.delete(id)
+}
 let cursor=0,seq=0,task,refreshAt=0,warning='',ready=false
 const word=n=>BigInt(n).toString(16).padStart(64,'0')
 const read=(s,i=0)=>BigInt('0x'+s.slice(2+64*i,66+64*i))
@@ -98,7 +114,7 @@ function policy(p,profiles,ranks,now){
 function parse(row){
  if(row.chainId!=='bsc')return
  const dex=row.dexId==='pancakeswap'?(row.labels?.includes('v2')?'Pancake V2':row.labels?.includes('v3')?'Pancake V3':null):labels[row.dexId]
- const reject=reason=>{found.set(row.pairAddress.toLowerCase(),reason);return undefined}
+ const reject=reason=>{record(row.pairAddress.toLowerCase(),reason);return undefined}
  if(!Object.hasOwn(dexes,dex))return reject('Unsupported DEX or model')
  const id=row.pairAddress.toLowerCase(),u=row.baseToken.address.toLowerCase(),v=row.quoteToken.address.toLowerCase()
  const [a,b]=[u,v].sort()
@@ -108,7 +124,7 @@ function parse(row){
  const label=(t,z)=>t===base?'USDT':t===bnb?'WBNB':String(z).replace(/[^a-zA-Z0-9._-]/g,'').slice(0,12)+'·'+t.slice(2,6)
  const depth=Number(row.liquidity?.usd),volume=Number(row.volume?.h24)
  if(!Number.isFinite(depth)||!Number.isFinite(volume)||depth<10000||volume<1000){poolMap.delete(id);return reject(!(depth>=10000)?'Liquidity below floor or missing':'Volume below floor or missing')}
- found.set(id,'Factory or fee check pending/failed')
+ record(id,'Factory or fee check pending/failed')
  return {token:u,created:row.pairCreatedAt,cap:row.marketCap,change:row.priceChange?.h24,dex,id,a,b,depth,volume,v3:dex==='Pancake V3',names:{[u]:label(u,row.baseToken.symbol),[v]:label(v,row.quoteToken.symbol)},seen:Date.now()}
 }
 async function ingest(rows){
@@ -118,7 +134,7 @@ async function ingest(rows){
   const p=parse(row)
   if(!p)continue
   const key=[p.id,p.a,p.b,p.dex].join('/')
-  if(verified.has(key)){
+  if(poolMap.get(p.id)?.key===key){
    Object.assign(poolMap.get(p.id)||{},p)
    if(poolMap.has(p.id))continue
   }
@@ -133,14 +149,14 @@ async function ingest(rows){
  const results=await batch(valid.map(p=>[dexes[p.dex][0],(p.v3?'1698ee82':'e6a43905')+word(p.a)+word(p.b)+(p.v3?word(p.ppm):'')]),tag)
  valid.forEach((p,i)=>{
   if(results[i]!=='0x'+word(p.id))return
-  verified.add(p.key);poolMap.set(p.id,p)
-  if(queue.size<4000){queue.add(p.a);queue.add(p.b)}
+  poolMap.set(p.id,p)
+
  })
 }
 const api='https://api.dexscreener.com/'
 async function group(ids){
  const r=await get(api+'latest/dex/pairs/bsc/'+ids.join(','))
- for(const id of ids)if(!found.has(id))found.set(id,'No index record')
+ for(const id of ids)if(!found.has(id))record(id,'No index record')
  if(!r.pairs?.length)return
  await ingest(r.pairs)
 }
@@ -173,7 +189,8 @@ const checkpoint=process.env.DATA_DIR&&require('node:path').join(process.env.DAT
 const scan=checkpoint&&require('fs').existsSync(checkpoint)?JSON.parse(require('fs').readFileSync(checkpoint,'utf8')):{next:0}
 async function enumerate(){
  const venues=Object.values(labels)
- const venue=venues[scan.next++%venues.length],factory=dexes[venue][0]
+ const venue=venues[scan.next%venues.length],factory=dexes[venue][0]
+ scan.next=(scan.next+1)%venues.length
  const [length]=await batch([[factory,'574f2ba3']],'latest')
  const count=Number(length)
  if(!Number.isSafeInteger(count)||count<=0)return
@@ -204,38 +221,51 @@ async function connect(){
 }
 // Directory entries are discovery leads only. They never authorize a new fee adapter.
 const directory='https://api.geckoterminal.com/api/v2/networks/bsc/dexes'
-let sources=[],nextSource=0,directoryTask,sourcePage=1,round=0
-const leads={checked:0,pairs:0,status:'Starting',venues:0}
+let sources=[],attempts=new Map(),nextSource=0,directoryTask,sourcePage=1,round=0
+const leads={checked:0,pairs:0,status:'Starting',venues:0,remaining:0}
 async function discoverVenue(){
  if(!sources.length){
-  const data=(await get(directory+'?page='+sourcePage)).data
+  const data=await get(directory+'?page='+sourcePage)
   if(!Array.isArray(data))throw Error('Invalid venue list')
   if(!data.length){sourcePage=1;round++;return}
-  sources=data.map(p=>p.id).filter(id=>/^[a-z0-9_-]+$/i.test(id)&&!id.includes('pancake')&&!id.includes('uniswap'))
-  leads.venues+=sources.length
+  sources=[...new Set(data.map(p=>p.id).filter(id=>/^[a-z0-9_-]+$/i.test(id)&&!id.includes('pancake')&&!id.includes('uniswap')))]
+  attempts.clear()
+  Object.assign(leads,{deferred:0,venues:sources.length,checked:0,remaining:sources.length,page:sourcePage,round:round+1,pairs:0})
   sourcePage++
  }
  if(!sources.length)return
- const venue=sources.shift()
- const data=(await get(directory+'/'+venue+'/pools?page='+(1+round%3))).data
- if(!Array.isArray(data))throw Error('Invalid pools')
- leads.checked++
- const ids=data.map(p=>p.attributes.address?.toLowerCase()).filter(x=>address(x)&&!poolMap.has(x))
- if(ids.length){await group(ids.slice(0,25));leads.pairs+=ids.length}
- leads.status='Active'
+ const venue=sources[0]
+ try{
+  const data=await get(directory+'/'+venue+'/pools?page='+(1+round%3))
+  if(!Array.isArray(data))throw Error('Invalid pools')
+  const ids=data.map(p=>p.attributes.address?.toLowerCase()).filter(x=>address(x)&&!poolMap.has(x))
+  if(ids.length){await group(ids.slice(0,25));leads.pairs+=ids.length}
+  leads.checked++
+  sources.shift()
+  leads.remaining=sources.length
+  leads.status='Active'
+ }catch(e){
+  // A failed page is never counted as checked. Retry it after the other venues.
+  const failures=(attempts.get(venue)||0)+1
+  attempts.set(venue,failures)
+  sources.shift()
+  if(failures>=3){leads.deferred++;leads.remaining=sources.length}
+  else sources.push(venue)
+  throw e
+ }
 }
 function discover(){
  if(directoryTask||Date.now()<nextSource)return
- nextSource=Date.now()+20000
+ nextSource=Date.now()+4000
  directoryTask=discoverVenue().catch(e=>{
   leads.status=e.message+' · backing off'
-  nextSource=Date.now()+120000
-  if(e.message.includes('404')){sourcePage=1;round++}
+  nextSource=Date.now()+(e.message.includes('429')?65000:12000)
+  if(!sources.length&&e.message.includes('404')){sourcePage=1;round++}
  }).finally(()=>{directoryTask=null})
 }
 async function refresh(){
  const list=[...poolMap.values()].sort((a,b)=>a.seen-b.seen)
- const keys=[...queue]
+ const keys=[...new Set([...seed.tokens,...list.flatMap(p=>[p.a,p.b])])]
  if(list.length&&Date.now()-list[0].seen>180000){
   await group(list.slice(0,25).map(p=>p.id))
  }else if(++turn%7===1){
@@ -248,7 +278,7 @@ async function refresh(){
   const token=keys[cursor++%keys.length]
   await ingest(await get(api+'token-pairs/v1/bsc/'+token))
  }
- for(const p of list)if(Date.now()-p.seen>600000){poolMap.delete(p.id);found.set(p.id,'Expired metadata')}
+
  warning=''
 }
 async function readPools(list,tag,url){
@@ -284,22 +314,30 @@ function gasInfo(pools,price){
 }
 const blocked=new Set(['0x85e43bf8faaf04ceddcd03d6c07438b72606a988'])
 const fs=require('node:fs')
-const cache=process.env.DATA_DIR&&require('node:path').join(process.env.DATA_DIR,'small-token-checks.json')
-const risk=new Map(cache&&fs.existsSync(cache)?JSON.parse(fs.readFileSync(cache,'utf8')):[])
-function clears(t,token){
- return !!t&&t.is_open_source==='1'&&t.is_honeypot==='0'&&t.buy_tax==='0'&&t.sell_tax==='0'&&
- ['cannot_buy','is_blacklisted','transfer_pausable','owner_change_balance','slippage_modifiable','hidden_owner','can_take_back_ownership','selfdestruct','personal_slippage_modifiable','is_proxy'].every(k=>t[k]==='0')&&
- (token===base||token===bnb||t.is_mintable==='0')&&
- !['cannot_sell_all','transfer_pausable','is_blacklisted','is_mintable_by_anyone','hidden_owner','can_take_back_ownership'].some(k=>t[k]==='1')
+const risk=new Map()
+function securityReason(t,token){
+ if(!t)return 'Report unavailable'
+ if(t.is_open_source!=='1')return 'Open source unconfirmed'
+ if(t.is_honeypot!=='0')return 'Honeypot check failed or unknown'
+ if(t.buy_tax!=='0'||t.sell_tax!=='0')return 'Tax present or unknown'
+ const flags=['cannot_buy','is_blacklisted','transfer_pausable','owner_change_balance','slippage_modifiable','hidden_owner','can_take_back_ownership','selfdestruct','personal_slippage_modifiable','is_proxy']
+ if(token!==base&&token!==bnb)flags.push('is_mintable')
+ const active=[...flags,'cannot_sell_all','is_mintable_by_anyone'].filter(k=>t[k]==='1')
+ if(active.length)return 'Flagged · '+active.join(', ')
+ const missing=flags.filter(k=>t[k]!=='0')
+ if(missing.length)return 'Unknown · '+missing.join(', ')
+ return ''
 }
+function clears(t,token){return securityReason(t,token)===''}
 async function screen(token){
  try{
   const r=await get('https://api.gopluslabs.io/api/v1/token_security/56?contract_addresses='+token)
   const data=r.result?.[token]
   if(!data)throw Error('No token report')
-  risk.set(token,{ok:clears(data,token),until:Date.now()+1800000})
+  const reason=securityReason(data,token)
+  risk.set(token,{ok:!reason,reason,until:Date.now()+600000})
  }catch{
-  risk.set(token,{ok:false,until:Date.now()+120000})
+  risk.set(token,{ok:false,reason:'Report unavailable',until:Date.now()+120000})
  }
 }
 let screening=false
@@ -316,14 +354,11 @@ async function advance(list){
    await screen(t)
    await new Promise(r=>setTimeout(r,2400))
   }
-  if(cache&&todo.length){
-   fs.writeFileSync(cache+'.tmp',JSON.stringify([...risk]))
-   fs.renameSync(cache+'.tmp',cache)
-  }
  }finally{screening=false}
 }
 const good=t=>!blocked.has(t)&&risk.get(t)?.ok&&risk.get(t).until>Date.now()
 async function snapshot(header){
+ expire()
  if(!ranking)await updateRanks()
  else void updateRanks()
  if(!ready){
@@ -344,7 +379,7 @@ async function snapshot(header){
  const screened=raw.filter(p=>good(p.a)&&good(p.b))
  const profiles=new Map(),now=Date.now()
  for(const p of raw)if(!profiles.has(p.token)||profiles.get(p.token).depth<p.depth)profiles.set(p.token,p)
- const reasons=new Map(found)
+ const reasons=new Map(found),bridge=[]
  for(const p of list)reasons.set(p.id,'Stale or unavailable on chain')
  const pools=[]
  for(const p of raw){
@@ -352,6 +387,11 @@ async function snapshot(header){
   const pending=[p.a,p.b].some(t=>!blocked.has(t)&&!(risk.get(t)?.until>now))
   const decision=why||(pending?'Awaiting token check':!good(p.a)||!good(p.b)?'Security failed or unavailable':p.dex.startsWith('Pancake')?'Eligible endpoints':'Eligible smaller pools')
   reasons.set(p.id,decision)
+  if(!p.dex.startsWith('Pancake')&&[p.a,p.b].includes(bnb)&&![p.a,p.b].includes(base)){
+   const token=p.a===bnb?p.b:p.a
+   const reasons=[token,bnb].filter(t=>!good(t)).map(t=>p.names[t]+' · '+(blocked.has(t)?'Blocked':risk.get(t)?.reason||'Check pending'))
+   bridge.push({token:p.names[token],dex:p.dex,reason:why||reasons.join(' / ')||'Eligible'})
+  }
   if(decision.startsWith('Eligible'))pools.push(p)
  }
  const breakdown={}
@@ -363,7 +403,7 @@ async function snapshot(header){
   pairs.get(k).add(p.dex.startsWith('Pancake')?'Pancake':p.dex)
  }
  for(const p of pools)p.shared=pairs.get(p.a+p.b).size>=2
- return {leads:{...leads},received:header?.received,pools,screened,breakdown,rankedAt:ranking?.at,marketCount:raw.length,crossPairs:[...pairs.values()].filter(d=>d.size>=2).length,...gasInfo(raw,BigInt(price)),block:Number(tag),hash:head.hash,time:Number(head.timestamp)*1000,discovered:found.size,warning}
+ return {bridge,leads:{...leads},received:header?.received,pools,screened,breakdown,rankedAt:ranking?.at,marketCount:raw.length,crossPairs:[...pairs.values()].filter(d=>d.size>=2).length,...gasInfo(raw,BigInt(price)),block:Number(tag),hash:head.hash,time:Number(head.timestamp)*1000,discovered:reasons.size,warning}
 }
 // The deployed QuoterV2 runs the actual V3 swap including initialized tick traversal.
 const quoter='0xb048bbc1ee6b733fffcfb9e9cef7375518e25997'
@@ -433,7 +473,7 @@ async function verify(snap,row){
  }
  return Date.now()-snap.time<12000?current:null
 }
-module.exports={search,exact,policy,clears,snapshot,verify,parse,readPools,gasInfo,batch}
+module.exports={securityReason,expire,search,exact,policy,clears,snapshot,verify,parse,readPools,gasInfo,batch}
 const probe=require('./probe.json')
 const {quote}=require('./engine')
 async function simulate(snap,row){

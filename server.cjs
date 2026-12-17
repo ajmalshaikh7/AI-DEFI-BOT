@@ -4,21 +4,27 @@ const market=require('./market')
 const dir=process.env.DATA_DIR||path.join(__dirname,'data')
 fs.mkdirSync(dir,{recursive:true})
 const file=path.join(dir,'bsc-state.json')
-const initial=fs.existsSync(file)?JSON.parse(fs.readFileSync(file,'utf8')):{running:fs.existsSync(path.join(dir,'state.json'))&&JSON.parse(fs.readFileSync(path.join(dir,'state.json'),'utf8')).running,events:[],points:[],quotes:0}
-if(initial.scope!=='v2-wbnb')Object.assign(initial,{events:[],points:[],quotes:0,totals:null})
-const totals=initial.totals||{blocks:0,missed:0,errors:0,checked:0,simulated:0,started:Date.now(),lastBlock:0,positive:0,strict:0,verified:0}
-const recent=new Map(initial.recent||[])
-const signals=initial.signals||[]
-const state={signals,...initial,totals,phase:'Stopped',routes:[],pools:[],message:'Start the scanner to read BNB Chain markets.'}
-function save(){
- const {running,events,points,quotes}=state
- fs.writeFileSync(file+'.tmp',JSON.stringify({running,events,points,quotes,totals,signals,recent:[...recent],scope:'v2-wbnb'}))
+const running=fs.existsSync(file)&&JSON.parse(fs.readFileSync(file,'utf8')).running===true
+const totals={blocks:0,missed:0,errors:0,checked:0,simulated:0,started:Date.now(),lastBlock:0,positive:0,strict:0,verified:0}
+const recent=new Map()
+const state={running,events:[],points:[],quotes:0,totals,phase:'Stopped',routes:[],pools:[],message:'Start the scanner to read BNB Chain markets.'}
+function saveSwitch(){
+ fs.writeFileSync(file+'.tmp',JSON.stringify({running:state.running}))
  fs.renameSync(file+'.tmp',file)
 }
+function prune(){
+ const since=Date.now()-60000
+ state.events=state.events.filter(e=>e.time>since).slice(0,12)
+ state.points=state.points.filter(e=>e.time>since).slice(-30)
+ market.expire()
+ if(state.updated&&Date.now()-state.updated>12000){
+  Object.assign(state,{signal:null,simulation:null,routes:[],pools:[],coverage:null,phase:'Retrying',message:'Waiting for fresh market data.'})
+ }
+}
+setInterval(prune,5000).unref()
 function event(type,detail){
  state.events.unshift({time:Date.now(),type,detail})
- state.events.length=Math.min(400,state.events.length)
- save()
+ state.events.length=Math.min(12,state.events.length)
 }
 const value=n=>Number(n)/1e18
 function summary(r,streak){
@@ -29,6 +35,8 @@ function control(on,boot=false){
  unsubscribe?.()
  const id=++epoch
  Object.assign(state,{running:on,phase:on?'Connecting':'Stopped',message:on?'Reading pool reserves…':'Scanner stopped. No wallet actions pending.',routes:[],pools:[],block:null,gas:null,updated:null,coverage:null,signal:null,simulation:null})
+ state.events=[];state.points=[];recent.clear()
+ saveSwitch()
  event(on?'Start':'Stop',boot?'Worker restarted':on?'Monitoring requested':'Monitoring paused')
  if(!on)return
  let prev=totals.lastBlock||0,blockedUntil=0
@@ -49,7 +57,7 @@ function control(on,boot=false){
     if(id!==epoch)return
     let simulation=null
     if(checked){
-     const row=checked||rows[0]
+     const row=checked
      try{
       const outcome=await market.simulate(snap,row)
       if(id!==epoch)return
@@ -71,20 +79,19 @@ function control(on,boot=false){
      recent.set(checked.key,snap.block)
      if(!duplicate){
       signal.eventId=require('node:crypto').createHash('sha256').update(checked.key+'/'+snap.hash).digest('hex')
-      signals.unshift({...signal,block:snap.block,hash:snap.hash,time:Date.now(),gasUnits:simulation.gasUnits})
-      signals.length=Math.min(signals.length,1000)
       totals.verified++
      }
     }
     const message=!snap.pools.length?'No pools currently pass all small-coin filters. Discovery continues.':signal?'Three blocks and swap simulation passed. Paper only.':checked?'Price check passed but simulation did not clear the floor.':warning|| (stats.qualified?'Best quote failed stability or freshness.':rows.length?'No route clears the estimated net minimum.':'No eligible cycle across these pools.')
     const pools=snap.pools.map(p=>({id:p.id,dex:p.dex,pair:p.names[p.a]+' / '+p.names[p.b],depth:p.depth,volume:p.volume,eligible:true,fee:p.ppm/10000,shared:p.shared,used:stats.used.has(p.id)}))
-    const coverage={leads:snap.leads,feed:snap.received?'WebSocket':'HTTP recovery',elapsed:snap.received?Date.now()-snap.received:null,hash:snap.hash,received:snap.received,lengths:stats.lengths,truncated:stats.truncated,crossings:stats.crossings,unpriced:stats.unpriced,breakdown:snap.breakdown,rankedAt:snap.rankedAt,smallUsed:snap.pools.filter(p=>!anchor(p)&&stats.used.has(p.id)).length,refined:stats.refined,marketCount:snap.marketCount,crossPairs:snap.crossPairs,discovered:snap.discovered,monitored:pools.length,venues:new Set(pools.map(p=>p.dex.replace(/ V[23]$/,""))).size,small:snap.pools.filter(p=>!anchor(p)).length,participating:stats.used.size,paths:stats.paths,strict:stats.quotes,positive:stats.positive,smallPaths:stats.smallPaths,smallerOnly:stats.smallerOnly,smallerPositive:stats.smallerPositive,qualified:stats.qualified,warning}
+    const coverage={bridge:snap.bridge,leads:snap.leads,feed:snap.received?'WebSocket':'HTTP recovery',elapsed:snap.received?Date.now()-snap.received:null,hash:snap.hash,received:snap.received,lengths:stats.lengths,truncated:stats.truncated,crossings:stats.crossings,unpriced:stats.unpriced,breakdown:snap.breakdown,rankedAt:snap.rankedAt,smallUsed:snap.pools.filter(p=>!anchor(p)&&stats.used.has(p.id)).length,refined:stats.refined,marketCount:snap.marketCount,crossPairs:snap.crossPairs,discovered:snap.discovered,monitored:pools.length,venues:new Set(pools.map(p=>p.dex.replace(/ V[23]$/,""))).size,small:snap.pools.filter(p=>!anchor(p)).length,participating:stats.used.size,paths:stats.paths,strict:stats.quotes,positive:stats.positive,smallPaths:stats.smallPaths,smallerOnly:stats.smallerOnly,smallerPositive:stats.smallerPositive,qualified:stats.qualified,warning}
     totals.blocks++;totals.strict+=stats.quotes;totals.positive+=stats.positive
 
     if(simulation)event('Simulation',simulation.block+' · '+(simulation.ok?simulation.label+' · '+simulation.net.toFixed(6)+' USDT net · '+simulation.gasUnits+' swap gas':simulation.reason))
-    Object.assign(state,{phase:'Scanning',simulation:simulation||state.simulation,coverage,message,signal,pools,routes,block:snap.block,gas:Number(snap.gas)/1e9,updated:Date.now(),quotes:state.quotes+stats.quotes})
+    Object.assign(state,{phase:'Scanning',simulation,coverage,message,signal,pools,routes,block:snap.block,gas:Number(snap.gas)/1e9,updated:Date.now(),quotes:state.quotes+stats.quotes})
+    if(!rows.length)state.points=[]
     if(rows.length)state.points.push({time:state.updated,net:routes[0].net})
-    state.points=state.points.slice(-120)
+    state.points=state.points.slice(-30)
     if(signal||totals.blocks%10===1||simulation)event(signal?'Simulated signal':'Block',snap.block+' · '+stats.quotes+' quotes · '+coverage.positive+' positive · '+(signal?signal.label+' · '+signal.net.toFixed(6)+' USDT · ':'')+message)
    }
   }catch(err){
@@ -106,7 +113,7 @@ http.createServer((req,res)=>{
  if(!['127.0.0.1:8794','localhost:8794'].includes(req.headers.host))return send(403,{error:'Use localhost:8794'})
  if(req.method==='GET'){
   if(req.url==='/health')return send(200,{phase:state.phase})
-  if(req.url==='/api/state')return send(200,state)
+  if(req.url==='/api/state'){prune();return send(200,state)}
   if(Object.hasOwn(files,req.url)){
    const f=files[req.url]
    return send(200,fs.readFileSync(path.join(__dirname,'public',f),'utf8'),f.endsWith('js')?'text/javascript':f.endsWith('css')?'text/css':'text/html')
@@ -121,5 +128,5 @@ http.createServer((req,res)=>{
  send(404,{error:'Not found'})
 }).listen(8794,process.env.CONTAINER==='1'?'0.0.0.0':'127.0.0.1',()=>{
  console.log('areiōn · http://127.0.0.1:8794')
- if(initial.running)control(true,true)
+ if(running)control(true,true)
 })

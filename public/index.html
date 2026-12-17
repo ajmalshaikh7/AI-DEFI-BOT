@@ -9,12 +9,13 @@
 <div id="alert" role="alert"></div>
 <section id="monitor">
 <div class="hero"><div><small>BEST ESTIMATED NET · USDT CYCLE</small><div class="large"><b id="net">—</b> <span>USDT</span></div><div id="message">Reading scanner state…</div><div id="block"></div></div>
-<div class="graph"><div class="row"><small>Recent best quotes</small><small id="samples"></small></div><svg id="chart" viewBox="0 0 440 106" preserveAspectRatio="none" role="img" aria-label="Best net quote history"></svg><div class="row"><small id="first"></small><small id="last"></small></div></div></div>
-<div class="stats"><div>Smaller DEX pools<b id="eligible">—</b></div><div>Eligible quotes · all runs<b id="quotes">—</b></div><div>Gas price<b id="gas">—</b></div><div>Wallet balance<b id="balance">Detached</b></div></div>
+<div class="graph"><div class="row"><small>Best quotes · last minute</small><small id="samples"></small></div><svg id="chart" viewBox="0 0 440 106" preserveAspectRatio="none" role="img" aria-label="Best net quote history"></svg><div class="row"><small id="first"></small><small id="last"></small></div></div></div>
+<div class="stats"><div>Smaller DEX pools<b id="eligible">—</b></div><div>Size quotes · this session<b id="quotes">—</b></div><div>Gas price<b id="gas">—</b></div><div>Wallet balance<b id="balance">Detached</b></div></div>
 <h2>Market coverage</h2>
 <div class="panel" id="coverage"></div>
 <p id="wideNote"></p>
-<details><summary>Pool eligibility breakdown</summary><p>Each pair seen since startup appears once, by its first failing check. Only eligible smaller pools count toward 100. Reported market cap, age and daily price movement are screening signals. Safety and future stability are unknown.</p><div id="audit" class="panel"></div></details>
+<details open><summary>WBNB routes on smaller exchanges</summary><p>Canonical WBNB may connect swaps. The other asset must clear every check. A missing report pauses eligibility.</p><div id="bridges" class="panel"></div></details>
+<details><summary>Pool eligibility breakdown</summary><p>Live pools and up to 4,096 recent pair checks appear once by first failing check. Rejections expire after ten minutes. Only eligible smaller pools count toward 100. Reported market cap, age and daily price movement are screening signals. Safety and future stability are unknown.</p><div id="audit" class="panel"></div></details>
 <div class="row"><h2>Ranked routes</h2><button id="all">Show all</button></div>
 <div class="scroll"><table><thead><tr><th>Path &amp; exchanges</th><th>Input</th><th>Output</th><th>Gas budget</th><th>Net · USDT</th><th>Price check</th></tr></thead><tbody id="routes"></tbody></table></div>
 <p>Paper estimates include pool fees, price impact, BNB gas converted to USDT and a 0.1% buffer. Only the last simulation shown has a full swap check. Paper estimates are not earnings. Select a route for its calculation.</p>
@@ -22,7 +23,7 @@
 </section>
 <section id="pools" hidden><div class="row"><h2>Market coverage</h2><input type="search" id="search" placeholder="Find token or exchange" aria-label="Find pool"></div>
 <div class="scroll"><table><thead><tr><th>Pair</th><th>Exchange</th><th>Liquidity</th><th>24h volume</th><th>Route use</th><th>Fee</th><th>Cross-DEX pair</th></tr></thead><tbody id="markets"></tbody></table></div><p>BNB Chain eligible pools only · DEX Screener metadata rotates in batches. Quotes require a supported fee model. Metadata older than ten minutes fails eligibility.</p></section>
-<section id="activity" hidden><div class="row"><h2>Scanner log</h2><button id="export">Export CSV</button></div><p>Sampled blocks and signals · last 400 events · local time · observations only</p><div id="history"></div></section>
+<section id="activity" hidden><div class="row"><h2>Live activity</h2><button id="export">Export CSV</button></div><p>Live view · up to 12 events from the last minute · local time · observations only</p><div id="history"></div></section>
 <section id="settings" hidden><h2>Wallet access</h2><div class="panel"><div id="account">No wallet connected</div><p>Connect an injected browser wallet on BNB Smart Chain (56) to read its native BNB balance. Your address stays in your browser. No keys, signatures, approvals or transactions.</p><button id="detach">Disconnect locally</button></div>
 <h2>Scanner parameters</h2><div class="panel" id="rules"></div>
 <h2>Execution</h2><p>Paper monitoring only. The cloud service holds no signer. Stopping the scanner cancels new evaluations. It cannot revoke an existing on-chain session.</p></section>

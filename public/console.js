@@ -84,7 +84,7 @@ function render(s){
  const box=$('coverage')
  if(c){
   box.replaceChildren(
-   line('Venue search','10 factories · '+(c.leads?.checked||0)+' additional directory pages checked · '+(c.leads?.status||'Starting')),
+   line('Venue search','10 factories · directory page '+(c.leads?.page||1)+' · '+(c.leads?.checked||0)+' / '+(c.leads?.venues||0)+' venues checked this pass · '+(c.leads?.deferred||0)+' deferred · '+(c.leads?.status||'Starting')),
    line('Block feed',c.feed+(c.elapsed!=null?' · '+c.elapsed+' ms from receipt to result':'')+' · '+s.totals.missed.toLocaleString()+' skipped heights · '+s.totals.errors+' scan errors'),
    line('Route lengths',Object.entries(c.lengths).map(([h,n])=>h+' swaps × '+n).join(' · ')||'Waiting for a closed cycle'),
    line('Search', (c.truncated?'Work budget reached':'Within work budget')+' · '+c.crossings+' crossing quotes · '+c.unpriced+' unavailable'),
@@ -93,17 +93,21 @@ function render(s){
    line('All routes',c.paths.toLocaleString()+' paths · '+c.strict.toLocaleString()+' size quotes · '+c.positive+' positive · '+c.qualified+' clear the floor'),
    line('Discovery',c.smallUsed+' smaller pools in cycles · '+(c.monitored-c.small)+' PancakeSwap endpoints · '+Math.max(0,100-c.small)+' more smaller pools needed'),
    line('Sizing',c.refined+' shortlisted paths optimized from 0.50 to 4.90 USDT'),
-   line('Signals',s.totals.checked+' stability checks · '+s.totals.simulated+' simulations · '+s.totals.verified+' distinct passes in '+s.totals.blocks.toLocaleString()+' blocks · '+c.discovered.toLocaleString()+' pair records screened')
+   line('Signals',s.totals.checked+' stability checks · '+s.totals.simulated+' simulations · '+s.totals.verified+' distinct passes in '+s.totals.blocks.toLocaleString()+' blocks · '+c.discovered.toLocaleString()+' recent pair records')
   )
+  const bridge=$('bridges')
+  const candidates=[...(c.bridge||[])].sort((a,b)=>Number(b.reason==='Eligible')-Number(a.reason==='Eligible')||a.reason.localeCompare(b.reason))
+  bridge.replaceChildren(...candidates.map(p=>line(p.token,p.reason,p.dex)))
+  if(!candidates.length)bridge.textContent='No smaller WBNB pairs have cleared liquidity, volume and factory checks yet.'
   const audit=$('audit')
   audit.replaceChildren(...Object.entries(c.breakdown||{}).sort((a,b)=>b[1]-a[1]).map(([why,count])=>line(why,count.toLocaleString())))
   if(!c.rankedAt||Date.now()-c.rankedAt>3600000)box.append(line('Rank check','Unavailable · eligibility paused'))
   const sim=s.simulation
-  if(sim)box.append(line('Last simulation',sim.ok?sim.label+' · '+fmt(sim.net)+' USDT net · '+sim.gasUnits.toLocaleString()+' swap gas':sim.reason,'Block '+sim.block))
+  if(sim)box.append(line('Live simulation',sim.ok?sim.label+' · '+fmt(sim.net)+' USDT net · '+sim.gasUnits.toLocaleString()+' swap gas':sim.reason,'Block '+sim.block))
   put('wideNote',(c.warning?c.warning+' · ':'')+'Every route starts and ends on PancakeSwap and uses a smaller DEX. Only smaller DEXs can connect the two USDT endpoints. Size quotes repeat. Matching signal directions within two blocks count once. Simulation uses a temporary balance. Nothing is broadcast.')
- }else{$('audit').replaceChildren();box.textContent='Waiting for a fresh block';put('wideNote','')}
+ }else{$('bridges').replaceChildren();$('audit').replaceChildren();box.textContent='Waiting for a fresh block';put('wideNote','')}
  graph(s.points);routes();markets()
- for(const [id,n] of [['latest',3],['history',400]]){
+ for(const [id,n] of [['latest',3],['history',12]]){
   const rows=s.events.slice(0,n).map(e=>line(e.type,e.detail,new Date(e.time).toLocaleString()))
   $(id).replaceChildren(...(rows.length?rows:[line('Ready','No activity recorded')]))
  }

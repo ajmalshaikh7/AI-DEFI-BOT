@@ -45,11 +45,21 @@ assert.equal(quote(v3,true,10000n*unit),0n)
 assert(new Set(require('./seed.json').pools).size>=100)
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os')
 process.env.DATA_DIR=fs.mkdtempSync(path.join(os.tmpdir(),'relay-check-'))
-const read=()=>JSON.parse(fs.readFileSync(path.join(process.env.DATA_DIR,'bsc-state.json')))
+const disk=()=>JSON.parse(fs.readFileSync(path.join(process.env.DATA_DIR,'bsc-state.json')))
+function read(){
+ let json
+ handler({method:'GET',url:'/api/state',headers:{host:'127.0.0.1:8794'}},{writeHead(){},end(s){json=s}})
+ return JSON.parse(json)
+}
 const market=require('./market')
 let i=0,verified=0,handler,callback
 const clean={buy_tax:'0',sell_tax:'0',is_honeypot:'0',is_open_source:'1',cannot_buy:'0',is_blacklisted:'0',transfer_pausable:'0',owner_change_balance:'0',slippage_modifiable:'0',hidden_owner:'0',can_take_back_ownership:'0',selfdestruct:'0',personal_slippage_modifiable:'0',is_proxy:'0',is_mintable:'0'}
 assert(market.clears(clean))
+assert.match(market.securityReason({...clean,is_mintable:'1'},'CEEK'),/is_mintable/)
+assert.match(market.securityReason({...clean,is_proxy:'1',selfdestruct:undefined}),/is_proxy/)
+assert.match(market.securityReason({...clean,selfdestruct:undefined}),/Unknown/)
+assert.match(market.securityReason(null),/unavailable/)
+assert.equal(market.securityReason({...clean,is_mintable:'1'},bnb),'')
 for(const patch of [{is_mintable:'1'},{is_proxy:'1'},{selfdestruct:undefined},{sell_tax:'0.01'}])assert(!market.clears({...clean,...patch}))
 const now=Date.now(),ranks={at:now,coins:['aaa'],venues:['large']}
 const meta={cap:3000000,change:-3},caps=new Map([['X',meta],['Y',meta]])
@@ -93,13 +103,21 @@ async function test(){
  assert.equal(read().events[0].type,'Simulated signal')
  await callback()
  assert.equal(read().totals.verified,1)
- assert.equal(read().signals.length,1)
+ assert.equal(read().signals,undefined)
+ for(let j=0;j<45;j++)await callback()
+ assert.equal(read().totals.verified,1)
+ assert(read().events.length<=12)
+ assert(read().points.length<=30)
+ assert.deepEqual(disk(),{running:true})
  const pending=callback()
  assert.equal(post('stop'),200)
  await pending
  assert.equal(read().running,false)
+ assert.deepEqual(disk(),{running:false})
+ assert.equal(read().points.length,0)
+ assert.equal(read().signal,null)
  assert.equal(read().events[0].type,'Stop')
- console.log('Scanner thresholds, verification, origin protection, persistence and in-flight stop passed')
+ console.log('Scanner thresholds, verification, origin protection, memory bounds, minimal switch persistence and in-flight stop passed')
  fs.unlinkSync(path.join(process.env.DATA_DIR,'bsc-state.json'))
  fs.rmdirSync(process.env.DATA_DIR)
 }

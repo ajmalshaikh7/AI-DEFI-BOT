@@ -92,6 +92,22 @@ function post(action,origin='http://127.0.0.1:8794'){
  return status
 }
 async function test(){
+ const originalFetch=global.fetch
+ let pendingPage=true
+ global.fetch=async url=>{
+  if(url.includes('/dexes?'))return {ok:true,json:async()=>({data:[{id:'apeswap_bsc'},{id:'pancakeswap_v2'},{id:'swych'}]})}
+  if(url.includes('apeswap_bsc')&&pendingPage){pendingPage=false;return {ok:false,status:429}}
+  return {ok:true,json:async()=>({data:[]})}
+ }
+ await assert.rejects(market.discoverVenue(),/429/)
+ const first=await market.discoverVenue()
+ assert.equal(first.venues,2)
+ assert.equal(first.checked,1)
+ assert.equal(first.remaining,1)
+ const retried=await market.discoverVenue()
+ assert.equal(retried.checked,2)
+ assert.equal(retried.remaining,0)
+ global.fetch=originalFetch
  const flush=()=>new Promise(r=>setImmediate(r))
  assert.equal(post('start','https://example.org'),403)
  assert.equal(post('start'),200)

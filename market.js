@@ -225,7 +225,7 @@ let sources=[],attempts=new Map(),nextSource=0,directoryTask,sourcePage=1,round=
 const leads={checked:0,pairs:0,status:'Starting',venues:0,remaining:0}
 async function discoverVenue(){
  if(!sources.length){
-  const data=await get(directory+'?page='+sourcePage)
+  const {data}=await get(directory+'?page='+sourcePage)
   if(!Array.isArray(data))throw Error('Invalid venue list')
   if(!data.length){sourcePage=1;round++;return}
   sources=[...new Set(data.map(p=>p.id).filter(id=>/^[a-z0-9_-]+$/i.test(id)&&!id.includes('pancake')&&!id.includes('uniswap')))]
@@ -236,7 +236,7 @@ async function discoverVenue(){
  if(!sources.length)return
  const venue=sources[0]
  try{
-  const data=await get(directory+'/'+venue+'/pools?page='+(1+round%3))
+  const {data}=await get(directory+'/'+venue+'/pools?page='+(1+round%3))
   if(!Array.isArray(data))throw Error('Invalid pools')
   const ids=data.map(p=>p.attributes.address?.toLowerCase()).filter(x=>address(x)&&!poolMap.has(x))
   if(ids.length){await group(ids.slice(0,25));leads.pairs+=ids.length}
@@ -244,6 +244,7 @@ async function discoverVenue(){
   sources.shift()
   leads.remaining=sources.length
   leads.status='Active'
+  return {...leads}
  }catch(e){
   // A failed page is never counted as checked. Retry it after the other venues.
   const failures=(attempts.get(venue)||0)+1
@@ -473,7 +474,7 @@ async function verify(snap,row){
  }
  return Date.now()-snap.time<12000?current:null
 }
-module.exports={securityReason,expire,search,exact,policy,clears,snapshot,verify,parse,readPools,gasInfo,batch}
+module.exports={discoverVenue,securityReason,expire,search,exact,policy,clears,snapshot,verify,parse,readPools,gasInfo,batch}
 const probe=require('./probe.json')
 const {quote}=require('./engine')
 async function simulate(snap,row){

@@ -11,7 +11,7 @@ try {
   ssh @options $Target "set -eu; docker compose version; docker info >/dev/null; mkdir -p $release"
   if($LASTEXITCODE){throw 'SSH preflight failed'}
   $tar="relay-$revision.tar"
-  git archive -o $tar HEAD Dockerfile compose.yaml .dockerignore server.cjs engine.js market.js public
+  git archive -o $tar HEAD Dockerfile compose.yaml .dockerignore server.cjs engine.js market.js seed.json public
   if($LASTEXITCODE){throw 'Archive failed'}
   scp @options $tar "${Target}:$release/release.tar"
   if($LASTEXITCODE){throw 'Upload failed'}

@@ -7,21 +7,31 @@ const tokens={
 const factories={Honeyswap:'0xa818b4f111ccac7aa31d0bcc0806d64f2e0737d7',Sushi:'0xc35dadb65012ec5796536bd9864ed8773abc74c4'}
 const unit=10n**18n, base='WXDAI'
 const eligible=p=>p.depth>=10000&&p.volume>=1000&&p.x>0n&&p.y>0n
-function rank(pools,price){
+function rank(pools,price,explore=false){
+ const graph=new Map()
+ for(const p of pools){
+  if(!explore&&!eligible(p)||p.x<=0n||p.y<=0n||p.supported===false)continue
+  for(const token of [p.a,p.b]){
+   if(!graph.has(token))graph.set(token,[])
+   graph.get(token).push(p)
+  }
+ }
  const rows=[]
  function visit(asset,n,start,path,seen){
-  for(const pool of pools){
-   if(!eligible(pool)||path.some(p=>p.id===pool.id))continue
+  for(const pool of graph.get(asset)||[]){
+   if(path.some(p=>p.id===pool.id))continue
    const {a,b,x,y}=pool
    if(a!==asset&&b!==asset)continue
    const [next,r,s]=a===asset?[b,x,y]:[a,y,x]
    if(seen.includes(next)&&next!==base)continue
-   const out=n*997n*s/(1000n*r+n*997n)
+   const after=n*(10000n-BigInt(pool.fee??30))
+   const out=after*s/(10000n*r+after)
+   if(!out)continue
    const route=[...path,pool]
    if(next===base){
     const gas=price*(95000n+95000n*BigInt(route.length))*13n/10n
     const net=out-start-gas-start/1000n
-    rows.push({route,start,out,net,gas,label:[...seen,next].join(' → '),key:route.map(p=>p.id).join('/')})
+    rows.push({route,start,out,net,gas,label:[...seen,next].map((t,i)=>route[i]?.names?.[t]||t).join(' → '),key:route.map(p=>p.id).join('/')})
    }else if(route.length<4&&out>0n)visit(next,out,start,route,[...seen,next])
   }
  }

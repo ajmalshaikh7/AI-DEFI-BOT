@@ -3,5 +3,6 @@
 !server.cjs
 !engine.js
 !market.js
+!seed.json
 !public/
 !public/**

@@ -18,7 +18,7 @@ function line(label,detail,stamp){
  if(stamp)n.append(tag('small',stamp))
  return n
 }
-$('rules').replaceChildren(...[['Liquidity','≥ $10,000 per pool'],['Volume','≥ $1,000 over 24 hours'],['Sizes','0.5, 1, 2, 3 and 4.9 WXDAI'],['Swap fee','0.30% per swap · V2 estimate'],['Net floor','0.005 WXDAI after gas and 0.1% buffer'],['Stability','3 consecutive blocks · 80–125% of previous net'],['Validation','PublicNode checks the Gnosis block, tokens, gas and reserves']].map(a=>line(...a)))
+$('rules').replaceChildren(...[['Liquidity','≥ $10,000 per pool'],['Volume','≥ $1,000 over 24 hours'],['Sizes','0.5, 1, 2, 3 and 4.9 WXDAI'],['Swap fee','Honeyswap and Sushi 0.30% · Swapr reads swapFee on chain'],['Net floor','0.005 WXDAI after gas and 0.1% buffer'],['Stability','3 consecutive blocks · 80–125% of previous net'],['Validation','PublicNode checks the Gnosis block, tokens, gas and reserves']].map(a=>line(...a)))
 function graph(points){
  const svg=$('chart');svg.replaceChildren()
  function path(d,stroke,width=1){
@@ -62,7 +62,7 @@ function markets(){
  const t=$('markets');t.replaceChildren()
  for(const p of (state?.pools||[]).filter(p=>(p.pair+p.dex+p.id).toLowerCase().includes($('search').value.trim().toLowerCase())).sort((a,b)=>b.depth-a.depth)){
   const row=t.insertRow()
-  for(const val of [p.pair,p.dex,dollars(p.depth),dollars(p.volume),p.eligible?'Eligible':'Filtered'])row.insertCell().textContent=val
+  for(const val of [p.pair,p.dex,dollars(p.depth),dollars(p.volume),p.eligible?'Eligible':p.reason])row.insertCell().textContent=val
   row.cells[4].className=p.eligible?'good':'sub';row.title=p.id
  }
  if(!t.rows.length)empty(t,'No matching pools',5)
@@ -78,6 +78,17 @@ function render(s){
  put('gas',s.gas?fmt(s.gas)+' gwei':'—')
  put('eligible',s.pools.length?s.pools.filter(p=>p.eligible).length+' of '+s.pools.length:'—')
  put('quotes',s.quotes.toLocaleString())
+ const c=s.coverage
+ const box=$('coverage')
+ if(c){
+  box.replaceChildren(
+   line('Pools',c.monitored+' monitored across '+c.venues+' DEXs · '+c.discovered+' discovered · '+c.priced+' with fee models'),
+   line('Broad scan',c.widePaths+' paths · '+c.wide.toLocaleString()+' size quotes · '+c.widePositive+' above zero'),
+   line('Qualified',c.strictPaths+' paths · '+s.routes.length+' size quotes · '+c.positive+' above zero'),
+   line('Validation',s.totals.verified+' verified blocks in '+s.totals.blocks.toLocaleString()+' samples since expansion')
+  )
+  put('wideNote',(c.warning?'Metadata refresh delayed. ':'')+'The broad scan includes thin pools. Only qualified routes can trigger the three-block check. Counts include repeated observations.')
+ }else{box.textContent='Waiting for a fresh block';put('wideNote','')}
  graph(s.points);routes();markets()
  for(const [id,n] of [['latest',3],['history',400]]){
   const rows=s.events.slice(0,n).map(e=>line(e.type,e.detail,new Date(e.time).toLocaleString()))
@@ -118,4 +129,3 @@ $('attach').onclick=async()=>{
  }catch(e){detach();put('account',e.message);tab('settings')}
 }
 sync();setInterval(()=>sync(),3500)
-

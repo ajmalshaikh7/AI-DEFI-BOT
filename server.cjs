@@ -5,10 +5,11 @@ const dir=process.env.DATA_DIR||path.join(__dirname,'data')
 fs.mkdirSync(dir,{recursive:true})
 const file=path.join(dir,'state.json')
 const initial=fs.existsSync(file)?JSON.parse(fs.readFileSync(file,'utf8')):{running:false,events:[],points:[],quotes:0}
-const state={...initial,phase:'Stopped',routes:[],pools:[],message:'Start the scanner to read Gnosis markets.'}
+const totals=initial.totals||{blocks:0,wide:0,positive:0,strict:0,verified:0}
+const state={...initial,totals,phase:'Stopped',routes:[],pools:[],message:'Start the scanner to read Gnosis markets.'}
 function save(){
  const {running,events,points,quotes}=state
- fs.writeFileSync(file+'.tmp',JSON.stringify({running,events,points,quotes}))
+ fs.writeFileSync(file+'.tmp',JSON.stringify({running,events,points,quotes,totals}))
  fs.renameSync(file+'.tmp',file)
 }
 function event(type,detail){
@@ -24,7 +25,7 @@ let epoch=0,timer
 function control(on,boot=false){
  clearTimeout(timer)
  const id=++epoch
- Object.assign(state,{running:on,phase:on?'Connecting':'Stopped',message:on?'Reading pool reserves…':'Scanner stopped. No wallet actions pending.',routes:[],pools:[],block:null,gas:null,updated:null,signal:null})
+ Object.assign(state,{running:on,phase:on?'Connecting':'Stopped',message:on?'Reading pool reserves…':'Scanner stopped. No wallet actions pending.',routes:[],pools:[],block:null,gas:null,updated:null,coverage:null,signal:null})
  event(on?'Start':'Stop',boot?'Worker restarted':on?'Monitoring requested':'Monitoring paused')
  if(!on)return
  let prev=0,streak=new Map()
@@ -49,16 +50,26 @@ function control(on,boot=false){
     streak=next;prev=snap.block
     const signal=checked?summary(checked,3):null
     const message=signal?'Independent check passed. Paper observation only.':next.size?'Checking stability over three blocks.':rows.length?'No route clears the estimated net minimum.':'No eligible cycle across these pools.'
-    const pools=market.registry().map(p=>({id:p.id,dex:p.dex,pair:p.a+' / '+p.b,depth:p.depth,volume:p.volume,eligible:snap.pools.some(q=>q.id===p.id)}))
-    Object.assign(state,{phase:'Scanning',message,signal,pools,routes,block:snap.block,gas:Number(snap.gas)/1e9,updated:Date.now(),quotes:state.quotes+rows.length})
+    const observed=snap.observed||snap.pools
+    const live=new Map(observed.map(p=>[p.id,p]))
+    const pools=(snap.all||market.registry()).map(p=>{
+     const q=live.get(p.id),eligible=snap.pools.some(v=>v.id===p.id)
+     const reason=!q?'No reserves':!q.supported?'Monitor only':!q.fresh?'Metadata pending':!q.x||!q.y?'Empty':p.depth<10000?'Low liquidity':p.volume<1000?'Low volume':'Eligible'
+     return {id:p.id,dex:p.dex,pair:[p.a,p.b].map(k=>p.names?.[k]||k).join(' / '),depth:p.depth,volume:p.volume,eligible,reason}
+    })
+    const wide=rank(observed,snap.gas,true)
+    const coverage={discovered:snap.discovered||pools.length,monitored:observed.length,venues:new Set(observed.map(p=>p.dex)).size,priced:observed.filter(p=>p.supported).length,wide:wide.length,widePaths:new Set(wide.map(r=>r.key)).size,widePositive:wide.filter(r=>r.net>0n).length,strictPaths:new Set(rows.map(r=>r.key)).size,positive:rows.filter(r=>r.net>0n).length,warning:snap.warning||''}
+    totals.blocks++;totals.wide+=wide.length;totals.strict+=rows.length;totals.positive+=coverage.positive
+    if(signal)totals.verified++
+    Object.assign(state,{phase:'Scanning',coverage,message,signal,pools,routes,block:snap.block,gas:Number(snap.gas)/1e9,updated:Date.now(),quotes:state.quotes+rows.length})
     if(rows.length)state.points.push({time:state.updated,net:routes[0].net})
     state.points=state.points.slice(-120)
-    event(signal?'Verified quote':'Block',snap.block+' · '+rows.length+' quotes · '+message)
+    event(signal?'Verified quote':'Block',snap.block+' · '+wide.length+' screened · '+rows.length+' eligible · '+coverage.positive+' positive · '+message)
    }
   }catch(err){
    if(id!==epoch)return
    streak.clear();prev=0;delay=15000
-   Object.assign(state,{phase:'Retrying',message:'Market data unavailable. Retrying in 15 seconds.',signal:null,routes:[],pools:[],block:null,gas:null})
+   Object.assign(state,{phase:'Retrying',message:'Market data unavailable. Retrying in 15 seconds.',coverage:null,signal:null,routes:[],pools:[],block:null,gas:null})
    event('Data error',String(err.message).slice(0,180))
   }
   if(id===epoch)timer=setTimeout(tick,delay)

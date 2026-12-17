@@ -4,7 +4,11 @@ Gnosis market scanner and operator dashboard. Requires Node 22. No npm install f
 
 Wallet connection is optional and local to the browser. Select Gnosis Chain in an injected wallet. The dashboard requests account visibility and a native balance snapshot only. Disconnect locally clears the displayed account. Remove permissions in the extension to revoke account access. No signing or vault management is exposed by the service. The previous experimental V1.3 wallet application and contract tests are archived in trial/ and excluded from the image. Its session cannot be run or revoked by this console.
 
-Honeyswap and Sushi V2, four token contracts, up to 12 pairs. GeckoTerminal USD screening metadata is cached for five minutes. The engine polls Gnosis and checks the best qualifying candidate on PublicNode after three consecutive stable observations. Net estimates include modeled fees, reserve impact, gas and a buffer. A verified quote is not a transaction or realized profit. The health check only indicates HTTP service health. See Activity for provider errors.
+The watchlist starts from 160 GeckoTerminal Gnosis pair records in seed.json. Factory getPair lookups verify pair membership using sorted token addresses. The worker monitors reserves for 100 distinct pairs at the same block in batches of 50. GeckoTerminal refreshes groups of 25 and rotates six DEX discovery pages. A ten-minute metadata age limit applies. Ranking rewards liquidity and daily volume, with the $10,000 / $1,000 filters unchanged. Seed names are display labels only. Graph identity uses addresses.
+
+The broad screen prices Honeyswap and Sushi V2 at 30 bps and Swapr V2 using its on-chain swapFee in basis points. Elk, Levinswap and Bao are reserve monitoring only until their fee models are validated. Thin or stale pools cannot promote broad observations to verified quotes. Paths are directed WXDAI cycles, sized at five amounts. Counts repeat over time. Check the Pools view for rejection reasons. No new tokens or pairs have been authorized in the trading contract.
+
+ The engine polls Gnosis and checks the best qualifying candidate on PublicNode after three consecutive stable observations. Net estimates include modeled fees, reserve impact, gas and a buffer. A verified quote is not a transaction or realized profit. The health check only indicates HTTP service health. See Activity for provider errors.
 
 ## Private EC2 deployment
 

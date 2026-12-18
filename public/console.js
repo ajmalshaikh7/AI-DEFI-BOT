@@ -45,7 +45,7 @@ function comparison(rows){
   name.title=q.path+' · '+q.dex
   c.width=900;c.height=64
   const ctx=c.getContext('2d')
-  ctx.fillStyle=q.net>0?'#bfda94':'#df9582'
+  ctx.fillStyle=q.net>0?'#68edff':'#ff69b7'
   ctx.fillRect(450,19,Math.sign(q.net)*Math.max(2,444*Math.abs(q.net)/max),26)
   value.className=q.net>0?'up':'down';value.textContent=money(q.net)
   track.append(c);bar.append(name,track,value);root.append(bar)
@@ -134,14 +134,14 @@ function plot(){
  const values=points.map(x=>x.best)
  const lo=Math.min(...values),hi=Math.max(...values)
  const xy=values.map((v,i)=>[6+i*888/Math.max(1,values.length-1),hi===lo?90:160-140*(v-lo)/(hi-lo)])
- ctx.strokeStyle='#9affdc';ctx.lineWidth=4
+ ctx.strokeStyle='#68edff';ctx.lineWidth=4
  ctx.beginPath()
  for(const [x,y] of xy)ctx.lineTo(x,y)
  ctx.stroke()
  const [x,y]=xy.at(-1)
  ctx.lineTo(x,180);ctx.lineTo(6,180)
  const g=ctx.createLinearGradient(0,0,0,180)
- g.addColorStop(0,'#5affc766');g.addColorStop(1,'#5affc700')
+ g.addColorStop(0,'#4adfff70');g.addColorStop(1,'#9564ff00')
  ctx.fillStyle=g;ctx.fill()
  ctx.beginPath();ctx.arc(x,y,6,0,Math.PI*2);ctx.fillStyle='white';ctx.fill()
 }

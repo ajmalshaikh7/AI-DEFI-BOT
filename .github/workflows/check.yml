@@ -1,0 +1,20 @@
+name: areion
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          for file in *.js *.cjs public/*.js; do node --check "$file"; done
+          node test.cjs
+          docker build -t areion:test .
+

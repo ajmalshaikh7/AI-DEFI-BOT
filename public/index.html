@@ -1,35 +1,36 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>areiōn</title><link rel="stylesheet" href="/style.css"><script defer src="/engine.js"></script><script defer src="/console.js"></script></head>
-<body><header><nav><b><svg viewBox="0 0 86 52" aria-hidden="true" fill="currentColor"><path d="M0 42 30 24 53 21 76 3 67 20 44 32 29 31Z"/><path d="M4 24 43 14 64 7 48 18Z M36 50 51 33 69 24 85 32 66 30Z M70 20 79 7 85 18 78 16Z"/></svg>areiōn</b><div id="tabs"><button aria-current="page">Intelligence</button><button>Pools</button><button>Route log</button><button>Settings</button></div><button id="wallet">Connect wallet</button></nav></header>
+<body><header><nav><b class="brand"><img src="/brand.webp" alt="Areiōn"/></b><div id="tabs"><button aria-current="page">Intelligence</button><button>Pools</button><button>Route log</button><button>Settings</button></div><button id="wallet">Connect wallet</button></nav></header>
 <main>
-<div class="line"><div><small id="mode">ALL NETWORKS · PAPER MODE</small><h1 id="title">Intelligence</h1></div><div class="line"><span id="phase">Connecting</span><button id="toggle" disabled>Start scan</button></div></div>
+<div class="line"><div><small id="mode">USDC-ONLY · SIMULATION MODE</small><h1 id="title">Intelligence</h1></div><div class="line"><span id="phase">Connecting</span><button id="toggle" disabled>Start scan</button></div></div>
 <p id="notice" role="status"></p>
 <article>
 <section class="hero">
-<div><small>BEST ESTIMATED NET</small><h2 id="best">—</h2><div id="bestRoute"></div><p id="note">Looking for round trips</p></div>
-<div><div class="line">Recent best estimates <span id="samples"></span></div><canvas id="chart" width="900" height="180" aria-label="Best estimated net in USD per scan"></canvas><div class="line"><span id="since"></span><span id="time"></span></div></div>
+<div><small>BEST SCREENING ESTIMATE</small><h2 id="best">—</h2><div id="bestRoute"></div><p id="note">Looking for round trips</p></div>
+<div><div class="line">Recent screening estimates <span id="samples"></span></div><canvas id="chart" width="900" height="180" aria-label="Best estimated net in USD per scan"></canvas><div class="line"><span id="since"></span><span id="time"></span></div></div>
 </section>
 <section class="stats">
-<div>Pools priced<b id="seen">—</b></div><div>Routes found<b id="paths">—</b></div><div>Sizes tested<b id="quotes">—</b></div><div>Positive routes<b id="positive">—</b></div><div>Wallet<b id="account">Detached</b></div>
+<div>Pools priced<b id="seen">—</b></div><div>Routes found<b id="paths">—</b></div><div>Routes screened<b id="quotes">—</b></div><div>Positive estimates<b id="positive">—</b></div><div>Wallet<b id="account">Detached</b></div>
 </section>
 <p id="depth"></p>
-<section class="compare"><div class="line"><h3>Net by route</h3><small>USD · BEST SIZE</small></div><p>Losses extend left of zero. Gains extend right.</p><div id="bars"></div></section>
+<section class="compare"><div class="line"><h3>Net by route</h3><small>USDC · FIXED INPUT</small></div><p>Losses extend left of zero. Gains extend right.</p><div id="bars"></div></section>
 <div class="line"><h3>Competing routes</h3><button id="more">Show all</button></div>
-<p>Live pool data · Modeled swaps · USD net after estimated fees and gas</p>
-<section class="scroll"><table><thead><tr><th>Path &amp; exchanges</th><th>Input</th><th>Est. output</th><th>Gas (USD)</th><th>Net (USD)</th><th>Network</th></tr></thead><tbody id="results"></tbody></table><p id="empty"></p></section>
-<p id="bridge"></p><p>Best tested size per path. Estimates use your configured fee or fee-inclusive SyncSwap and Equalizer rates and approximate price impact. They are not executable quotes. No funds move.</p>
+<p>Live pool data · Indicative screening in USDC · Exact verification shown separately</p>
+<section class="scroll"><table><thead><tr><th>Path &amp; exchanges</th><th>Input</th><th>Est. output</th><th>Gas (USDC)</th><th>Net (USDC)</th><th>Network</th><th>Simulation</th></tr></thead><tbody id="results"></tbody></table><p id="empty"></p></section>
+<section id="routeInspector"><div class="line"><h3>Selected route · liquidity pools</h3><small id="routeState">No route selected</small></div><p id="routeSummary">Select a route above to inspect its pools.</p><div id="routeHops"></div><p id="simulationReason"></p></section>
+<p>All routes return to the same native USDC contract on one chain. Market math only shortlists candidates; exact executor eth_call is the verification gate. A passing simulation is not a token safety guarantee. No transactions are broadcast.</p>
 </article>
-<article hidden><h3>Markets by network</h3><p>Two largest exchange families by reported daily volume excluded per network.</p><p id="coverage"></p><section id="chains"></section></article>
+<article hidden><h3>Markets by network</h3><p>Two largest exchange families by reported daily volume excluded per network.</p><p id="coverage"></p><section id="chains"></section><section><div class="line"><h3>Priced liquidity pools</h3><label>Network <select id="poolNetwork"></select></label></div><p id="poolCount"></p><label>Search pools<input id="poolSearch" type="search" placeholder="DEX, pair or pool address"></label><div class="scroll"><table><thead><tr><th>Pool / pair</th><th>DEX</th><th>Liquidity (USD)</th><th>Route screening</th></tr></thead><tbody id="poolRows"></tbody></table></div><div class="line"><button id="poolPrev">Previous</button><span id="poolPage"></span><button id="poolNext">Next</button></div></section></article>
 <article hidden><div class="line"><h3>Recent routes</h3><button id="download">Export CSV</button></div><p id="logInfo"></p>
-<section class="scroll"><table><thead><tr><th>Time / Network</th><th>Path &amp; exchanges</th><th>Input</th><th>Est. output</th><th>Gas</th><th>Net</th></tr></thead><tbody id="events"></tbody></table></section></article>
-<article hidden><h3>Paper scanner</h3>
+<section class="scroll"><table><thead><tr><th>Time / Network</th><th>Path &amp; exchanges</th><th>Input</th><th>Est. output</th><th>Gas</th><th>Net estimate</th><th>Simulation</th></tr></thead><tbody id="events"></tbody></table></section></article>
+<article hidden><h3>Scanner settings</h3>
 <form id="options"><section><div class="fields">
-<label>Maximum swaps per route<input name="maxSwaps" type="number" min="2" max="20" required></label>
-<label>Maximum input (USD)<input name="maxUsd" type="number" min="0" max="10000" step="any" required></label>
+<label>Maximum swaps per route<input name="maxSwaps" type="number" min="3" max="5" required></label>
+<label>Fixed route input<input value="10 native USDC" disabled></label>
 <label>Assumed fee per swap (bps)<input name="feeBps" type="number" min="0" max="1000" required></label>
 <label>Gas units per swap<input name="gasPerSwap" type="number" min="10000" max="2000000" required></label>
 <label>Recalculate every (seconds)<input name="interval" type="number" min="3" max="30" required></label>
-<label class="check"><input name="crossChain" type="checkbox"> Compare cross-chain routes</label></div>
+</div>
 <p>Shared scanner settings. Saving starts a fresh route log. Only settings and the run switch survive restarts.</p>
-<div class="actions"><button id="save">Save settings</button><button type="button" id="defaults">Load defaults</button><span role="status" id="saved"></span></div></section></form><section><h4>Starting token</h4><p>Detached scans use all priced tokens. Connect a wallet to filter locally to held ERC-20 tokens on its active network. No signing or approvals. Click the account to detach.</p><h4>Reference amounts · USD equivalent</h4><p id="sizes"></p><h4>How we estimate</h4><p>Prices are compared across pools. Directions over a factor of 1.10 from the reference rate are flagged in Pools and omitted from ranking. Each route returns to its starting token. We model routes up to your swap limit using live pair prices and reported depth. Gas uses the network gas price and a budget of 60,000 units plus 120,000 per swap. Cross-chain estimates use two swaps and direct bridge quotes where available.</p><p>Actual pool curves, fees, approval costs, token taxes, rollup data fees and settlement delays can change the result. No safety or execution checks are implied.</p></section></article>
+<div class="actions"><button id="save">Save settings</button><button type="button" id="defaults">Load defaults</button><span role="status" id="saved"></span></div></section></form><section><h4>Starting and ending asset</h4><p>Exactly 10 native USDC, on one chain, with at least $10,000 reported liquidity per pool. Intermediate ERC-20 tokens may vary; only the entry and exit must be native USDC. Wallet connection is read-only; the executor's separate balance funds simulation.</p><h4>Verification</h4><p>The executor requires the final USDC balance to increase by estimated gas plus 0.02 USDC. Failed swaps revert all token movements but mined failures still consume gas. A reviewed deployed executor and router mappings are required to run eth_call. Simulations do not prove a token will remain safe.</p></section></article>
 </main></body></html>

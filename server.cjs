@@ -4,14 +4,14 @@ const market=require('./market')
 const dir=process.env.DATA_DIR||path.join(__dirname,'data')
 fs.mkdirSync(dir,{recursive:true})
 const file=path.join(dir,'bsc-state.json')
-const {settings,defaults}=require('./engine')
+const {settings,defaults,migrateSettings}=require('./engine')
 const saved=fs.existsSync(file)?JSON.parse(fs.readFileSync(file,'utf8')):{}
 const running=saved.running===true
-const config=settings(saved.config||{})
+const config=migrateSettings(saved.config||{})
 const state={running,config,defaults,logs:[],networks:market.networks.map(n=>n[0]),sizes:market.sizes}
 let worker,timer,revision=0
 function clearResults(){
- Object.assign(state,{chains:[],bridgeQuote:null,lengths:{},winning:0,discovered:0,paths:0,seen:0,routes:[],quotes:0,positive:0,bridges:0,updated:null,issue:''})
+ Object.assign(state,{chains:[],lengths:{},winning:0,discovered:0,paths:0,seen:0,routes:[],quotes:0,positive:0,simulated:0,updated:null,issue:''})
 }
 function prune(){
  if(state.updated&&Date.now()-state.updated>45000){clearResults();state.phase='Refreshing'}
@@ -48,23 +48,22 @@ function control(on){
  poll()
 }
 control(running)
-const files={'/engine.js':'engine.js','/':'index.html','/console.js':'console.js','/style.css':'style.css'}
+const files={'/engine.js':'engine.js','/':'index.html','/console.js':'console.js','/style.css':'style.css','/brand.webp':'brand.webp'}
 http.createServer(async(req,res)=>{
  const send=(status,data,type='application/json')=>{
-  res.writeHead(status,{'Content-Type':type+'; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",'Referrer-Policy':'no-referrer'})
-  res.end(typeof data==='string'?data:JSON.stringify(data))
+  res.writeHead(status,{'Content-Type':type.startsWith('image/')?type:type+'; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",'Referrer-Policy':'no-referrer'})
+  res.end(typeof data==='string'||Buffer.isBuffer(data)?data:JSON.stringify(data))
  }
  if(!['127.0.0.1:8794','localhost:8794'].includes(req.headers.host))return send(403,{error:'Use localhost:8794'})
  if(req.method==='GET'){
   if(req.url==='/health')return send(200,{phase:state.phase})
   if(req.url==='/api/state'||/^\/api\/state\?chain=\d+$/.test(req.url)){
    prune()
-   const id=Number(req.url.split('=')[1])
-   return send(200,{...state,chains:state.chains.map(({graph,tokens,...r})=>r.chain===id?{...r,graph,tokens}:r)})
+   return send(200,state)
   }
   if(Object.hasOwn(files,req.url)){
    const f=files[req.url]
-   return send(200,fs.readFileSync(path.join(__dirname,f==='engine.js'?'':'public',f),'utf8'),f.endsWith('js')?'text/javascript':f.endsWith('css')?'text/css':'text/html')
+   return send(200,fs.readFileSync(path.join(__dirname,f==='engine.js'?'':'public',f),f.endsWith('webp')?undefined:'utf8'),f.endsWith('webp')?'image/webp':f.endsWith('js')?'text/javascript':f.endsWith('css')?'text/css':'text/html')
   }
  }
  if(req.method==='POST'&&['/api/start','/api/stop','/api/settings'].includes(req.url)){

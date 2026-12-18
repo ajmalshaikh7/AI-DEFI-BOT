@@ -1,0 +1,8 @@
+{
+  "name": "areion",
+  "private": true,
+  "version": "0.2.0",
+  "scripts": {"test": "node test.cjs && node execution.test.cjs && node contract.test.cjs", "start": "node server.cjs"},
+  "dependencies": {"ethers": "6.15.0"},
+  "devDependencies": {"@openzeppelin/contracts": "5.4.0", "solc": "0.8.30", "ganache": "7.9.2"}
+}

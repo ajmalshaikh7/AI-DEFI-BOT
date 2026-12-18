@@ -6,3 +6,6 @@
 !seed.json
 !public/
 !public/**
+!package.json
+!package-lock.json
+!execution.cjs

@@ -57,22 +57,22 @@ function logRows(data){
   walletLogs=walletLogs.slice(0,150)
  }
  currentLogs=session?walletLogs:data.logs||[]
- set('logInfo',currentLogs.length+' of 150 recent estimates · Top five each scan · '+(session?'Wallet view in this tab':'Shared paper scan'))
+ set('logInfo',currentLogs.length+' of 150 recent estimates · Top five each scan')
  el('events').replaceChildren()
  for(const q of currentLogs){
   const tr=el('events').insertRow()
   const first=tr.insertCell();first.textContent=clock(q.time);line(first,q.name)
   const p=tr.insertCell();p.textContent=q.path;line(p,q.dex)
   for(const v of [fmt(q.input)+' '+q.symbol,fmt(q.output)+' '+q.symbol,'$'+q.gas.toFixed(7),money(q.net)])tr.insertCell().textContent=v
-  tr.cells[5].className=q.net>0?'up':'down'
+  tr.cells[5].className=q.net>0?'up':'down';tr.insertCell().textContent=q.simulation?.status||'not tested'
  }
  el('download').disabled=!currentLogs.length
 }
 el('download').onclick=()=>{
  const field=v=>typeof v==='number'?String(v):'"'+String(v).replace(/^[\s=+@-]/,m=>"'"+m).replaceAll('"','""')+'"'
- const rows=currentLogs.map(q=>[new Date(q.time).toISOString(),q.name,q.path,q.dex,q.pools.join(' '),q.input,q.output,q.gas,q.net].map(field).join(','))
+ const rows=currentLogs.map(q=>[new Date(q.time).toISOString(),q.name,q.path,q.dex,q.pools.join(' '),q.input,q.output,q.gas,q.net,q.simulation?.status||'not-tested',q.simulation?.net??'',q.simulation?.reason||''].map(field).join(','))
  const a=document.createElement('a')
- a.href=URL.createObjectURL(new Blob([['Time,Network,Path,Venues,Pools,Input,Output,GasUSD,NetUSD',...rows].join('\r\n')],{type:'text/csv'}))
+ a.href=URL.createObjectURL(new Blob([['Time,Network,Path,Venues,Pools,Input,Output,GasUSDC,NetEstimateUSDC,Simulation,SimulatedNetUSDC,Reason',...rows].join('\r\n')],{type:'text/csv'}))
  a.download='areion-routes.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)
 }
 let active=false,busy=false,expanded=false,historyRows=[],session=null,version=0
@@ -98,32 +98,53 @@ el('wallet').onclick=async()=>{
 for(const ev of ['accountsChanged','chainChanged','disconnect'])window.ethereum?.on?.(ev,detach)
 async function local(data,user){
  const row=data.chains.find(r=>r.chain===user.chain)
- const balances=Object.create(null)
- const tokens=row?.tokens||[]
- let errors=0
- for(let i=0;i<tokens.length;i+=5){
-  if(user!==session)return
-  await Promise.all(tokens.slice(i,i+5).map(async t=>{
-   try{
-    const old=user.cache.get(t.id)
-    if(old&&old.time>Date.now()-30000){balances[t.id]=old.value;return}
-    const hex=await rpc('eth_call',[{to:t.id,data:'0x70a08231'+user.address.slice(2).padStart(64,'0')},'latest'])
-    if(!/^0x[0-9a-f]{64}$/i.test(hex))throw Error()
-    balances[t.id]=Number(BigInt(hex))/10**t.dec
-    user.cache.set(t.id,{time:Date.now(),value:balances[t.id]})
-   }catch{errors++}
-  }))
- }
- const list=cycles(row?.graph||[],balances,Math.floor(data.updated/1000),data.config)
- const ranked=rank(list,balances,data.config)
- const q=data.bridgeQuote
- if(q&&q.chain===user.chain&&balances[q.token]>=q.input){
-  ranked.rows.push(q);ranked.count++
-  if(q.net>0){ranked.positive++;ranked.winning++}
- }
- Object.assign(data,{paths:list.length,lengths:ranked.lengths,winning:ranked.winning,seen:row?.tracked||0,quotes:ranked.count,positive:ranked.positive,routes:ranked.rows.sort((a,b)=>b.net-a.net),bridges:null})
- return !row?'Waiting for this network. Check the Pools tab for supported networks.':errors?errors+' token balances unavailable.':!list.length?'No round trip found for your available ERC-20 balances.':''
+ data.routes=data.routes.filter(q=>q.chain===user.chain)
+ if(!row?.usdc)return 'No supported native-USDC market on this chain.'
+ try{
+  const hex=await rpc('eth_call',[{to:row.usdc,data:'0x70a08231'+user.address.slice(2).padStart(64,'0')},'latest'])
+  if(!/^0x[0-9a-f]{64}$/i.test(hex))throw Error()
+  return 'Wallet USDC: '+fmt(Number(BigInt(hex))/1e6)+' · Executor funding is separate.'
+ }catch{return 'Wallet balance unavailable; route results are unchanged.'}
 }
+let selectedKey='',poolData=[],poolPage=0
+const routeKey=q=>q.chain+':'+q.pools.join(':')
+function inspector(q){
+ const root=el('routeHops');root.replaceChildren()
+ if(!q){set('routeState','No route selected');set('routeSummary','Select a route above to inspect its pools.');set('simulationReason','');return}
+ selectedKey=routeKey(q)
+ const sim=q.simulation||{}
+ set('routeState',sim.status==='passed'?(Date.now()>=sim.expiresAt?'Simulation expired':'ETH_CALL PASSED'):'NOT VERIFIED')
+ set('routeSummary',q.name+' · '+q.path+' · '+q.hops+' pools · 10 native USDC input')
+ for(const [i,leg] of (q.legs||[]).entries()){
+  const item=document.createElement('div');item.className='hop'
+  const num=document.createElement('b');num.textContent=i+1
+  const content=document.createElement('div')
+  const title=document.createElement('strong');title.textContent=leg.from+' → '+leg.to+' · '+leg.dex
+  content.append(title)
+  line(content,leg.pool)
+  const amount=document.createElement('b');amount.textContent=leg.liquidityUsd.toLocaleString('en-US',{style:'currency',currency:'USD',maximumFractionDigits:0})
+  item.append(num,content,amount);root.append(item)
+ }
+ set('simulationReason',sim.status==='passed'?'Block '+sim.block+' · Output '+fmt(sim.output)+' USDC · buffered gas '+fmt(sim.gas)+' USDC · net '+fmt(sim.net)+' USDC · '+sim.reason:sim.reason||'Exact simulation not completed.')
+}
+function showPools(){
+ const chain=el('poolNetwork').value,query=el('poolSearch').value.toLowerCase()
+ const row=poolData.find(r=>String(r.chain)===chain)
+ const rows=(row?.pools||[]).filter(p=>[p.pool,p.dex,p.pair].some(x=>String(x).toLowerCase().includes(query))).sort((a,b)=>b.liquidityUsd-a.liquidityUsd)
+ const pages=Math.max(1,Math.ceil(rows.length/50));poolPage=Math.min(poolPage,pages-1)
+ set('poolCount',rows.length+' priced pools · minimum $10,000 liquidity for route screening')
+ set('poolPage',(poolPage+1)+' / '+pages)
+ el('poolPrev').disabled=poolPage===0;el('poolNext').disabled=poolPage>=pages-1
+ el('poolRows').replaceChildren()
+ for(const p of rows.slice(poolPage*50,poolPage*50+50)){
+  const tr=el('poolRows').insertRow(),td=tr.insertCell()
+  td.textContent=p.pair;line(td,p.pool)
+  for(const v of [p.dex,p.liquidityUsd.toLocaleString('en-US',{style:'currency',currency:'USD',maximumFractionDigits:0}),p.eligible?'Screenable':'Excluded'])tr.insertCell().textContent=v
+ }
+}
+el('poolNetwork').onchange=el('poolSearch').oninput=()=>{poolPage=0;showPools()}
+el('poolPrev').onclick=()=>{poolPage--;showPools()}
+el('poolNext').onclick=()=>{poolPage++;showPools()}
 function plot(){
  const c=el('chart'),ctx=c.getContext('2d')
  ctx.clearRect(0,0,c.width,c.height)
@@ -149,10 +170,9 @@ function render(d){
  active=d.running
  set('phase',d.phase);set('toggle',active?'Stop scan':'Start scan')
  el('toggle').disabled=false
- set('mode',(session?'WALLET BALANCES':'ALL NETWORKS')+' · PAPER MODE')
+ set('mode',(session?'WALLET CHAIN':'ALL NETWORKS')+' · USDC ONLY · SIMULATION')
  for(const id of ['seen','paths','quotes','positive'])set(id,d[id])
  if(!initial&&d.config){initial=true;factory=d.defaults;fill(d.config)}
- set('sizes',d.sizes.filter(v=>v<=d.config?.maxUsd).join(' · ')+' · plus adaptive sizes based on token precision, balance, depth and estimated peak')
  set('positive',d.winning??'—')
  const counts=Object.entries(d.lengths||{})
  set('depth',(session?'Wallet view':(d.discovered||0)+' discovered · '+d.seen+' / 1,000 priced')+' · '+(counts.length?'Longest tested route · '+counts.at(-1)[0]+' swaps':'Looking for paths'))
@@ -176,11 +196,14 @@ function render(d){
   first.title=q.token
   for(const v of [fmt(q.input)+' '+q.symbol,fmt(q.output)+' '+q.symbol,'$'+q.gas.toFixed(7),money(q.net),q.name])tr.insertCell().textContent=v
   tr.cells[4].className=q.net>0?'up':'down'
+  const sim=tr.insertCell();sim.textContent=q.simulation?.status==='passed'?(Date.now()>=q.simulation.expiresAt?'Expired':'Passed · '+fmt(q.simulation.net)+' USDC'):'Not verified'
+  const btn=document.createElement('button');btn.textContent='View '+q.hops+' pools';btn.className='routeButton';btn.onclick=()=>{inspector(q);el('routeInspector').scrollIntoView({block:'nearest'})};first.append(btn)
  }
  set('empty',best?'':active?'No current estimate. See Pools for data coverage.':'Start a scan to compare routes.')
  el('more').hidden=d.routes.length<=6
  set('more',expanded?'Show less':'Show all ('+d.routes.length+')')
- set('bridge',d.bridges==null?'':d.bridges+' cross-chain candidates'+(d.issue?' · Bridge pricing unavailable · '+d.issue:''))
+ inspector(d.routes.find(q=>routeKey(q)===selectedKey)||best)
+ poolData=d.chains;const old=el('poolNetwork').value;el('poolNetwork').replaceChildren();for(const r of poolData){const opt=document.createElement('option');opt.value=r.chain;opt.textContent=r.name;el('poolNetwork').append(opt)}if(poolData.some(r=>String(r.chain)===old))el('poolNetwork').value=old;showPools()
  el('chains').replaceChildren()
  for(const name of d.networks){
   const r=d.chains.find(x=>x.name===name)

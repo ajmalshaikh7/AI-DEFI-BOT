@@ -1,13 +1,43 @@
 # areiōn
 
-Read-only, cross-chain paper scanner. Requires Node 22. Run `node test.cjs` then `node server.cjs` and open http://127.0.0.1:8794. Press Start scan. Docker Compose binds to loopback. Put authenticated HTTPS in front of it and configure PUBLIC_ORIGIN for remote controls. Connecting a browser wallet reads the selected account and queries discovered ERC-20 balances on its active chain through the injected provider. No wallet information goes to the scanner host.
+Read-only USDC arbitrage scanner and experimental atomic executor. Requires Node 22.
+Run `npm ci --ignore-scripts`, `npm test`, then `npm start` and open http://127.0.0.1:8794.
+Docker Compose binds to loopback; use authenticated HTTPS and configure PUBLIC_ORIGIN for remote controls. Trading is **not enabled**.
 
-## Method
-- DexPaprika lists exchanges on the eleven networks in seed.json. Rank exchange families by reported 24-hour volume, grouping common version suffixes. Exclude the two largest families per network. The list and family mapping are provider dependent. Aim for at least 1,000 distinct currently priced pools. Discovery rotates volume, liquidity, transaction and monthly volume ordering. Keep up to 700 metadata records per network for one hour. Rotate the other exchanges and sample up to 25 pairs at a time. DEX Screener supplies prices and pool depth. Edges expire after 120 seconds. Missing prices or gas prevent estimation. Discovery has no USDT, volume, cap, age or volatility requirement.
-- Enumerate simple same-chain cycles of 2 to 12 swaps by default (adjustable to 20), with no repeated pool. Bound work per network to 4,000 paths and a traversal budget. Compare reference sizes, token precision, balance, fractions of the input cap and the peak of the composite curve A*x/(1+B*x), rounded down to token precision. No fixed dollar minimum. Show the best size per path. The table shows up to 25 of the leaders. Counts are for the current snapshot, not realized profit.
-- SyncSwap uses a direct getAmountOut read for an approximately $1 probe per direction, including swap fees. Equalizer uses its two-argument on-chain quote for an approximately $0.01 probe with fees included. Other legs use a 0.30% assumption. Normalize each token to its lower median observed USD price. Flag and omit directions that differ from the reference ratio by a factor greater than 1.10 from ranking, since inconsistent prices created false opportunities. This data quality check can miss real outliers. Each modeled, non-SyncSwap leg uses the pair price multiplied by the input after an assumed 0.30% fee and divided by one plus that adjusted input over input-side depth. This rough constant-product approximation is unreliable for concentrated, stable, weighted and taxed pools. Apply RPC gas price times 60,000 plus 120,000 units per swap, converted using LI.FI native pricing. No exact contract simulation, approvals, rollup data fees, taxes, safety review or profit verification. Rates can be stale or rounded. Never use this estimate to authorize a transfer.
-- Compare contract mappings by CoinGecko ID for two swaps on separate networks. Request direct LI.FI bridge estimates both ways, rejecting embedded exchange steps. These are sampled less frequently and use minimum output and bridge gas. No cross-chain atomicity. Wallet view filters the server's sampled bridge estimate locally.
-- Wallet mode filters to positive balances for discovered ERC-20s on the active network. Native coins require wrapped balances. Detached mode models arbitrary starting assets. Only settings and the run switch persist. The shared log holds the top five estimates per scan up to 150 rows in RAM. CSV export is optional. No server-side wallet records. The chart retains 30 updates in the open tab.
+## Route screening and pool visibility
+- Keep the existing discovery of smaller DEX families across the networks in seed.json. The two largest exchange families per network remain excluded. DexPaprika supplies pool metadata; DEX Screener supplies price and USD liquidity.
+- Rank 3–5 distinct pools with at least $10,000 reported liquidity, on a single chain, using exactly 10 native USDC in and out. The token address, not its symbol, determines USDC identity. Networks without a verified Circle-issued native USDC address cannot produce eligible cycles. Cross-chain execution is deliberately excluded.
+- Price and constant-product math (including existing SyncSwap/Equalizer indicative reads) are only **shortlisting**. They cannot authorize execution. The UI displays each selected route's ordered DEX, pair, pool address and reported USD liquidity, as well as paginated priced pool inventory. Reported liquidity is not a guarantee of executable liquidity.
+- Wallet connection is read-only and filters the displayed server routes by wallet chain; the executor's bankroll is separate.
 
-## Release
-GitHub Actions checks JS, tests and Docker build. The EC2 systemd timer checks for a successful push run of check.yml on the current main commit before pulling application files. The host owns Docker packaging and proxy configuration. Update these separately for infrastructure changes. No SSH key is stored in Actions.
+## Single executor and eth_call gate
+- `contracts/AreionExecutor.sol`: one instance per Arbitrum, Base or Sonic chain, initially paused, immutable native USDC (Circle registry), separate immutable owner and replaceable operator. Contract wallet holds USDC. Every hop executes inside one EVM transaction; a failed hop or insufficient USDC increase reverts the full route. **A mined revert still costs native gas.**
+- Off-chain `calls[]` carries low-level swap payloads. The initial reviewed **schema** supports one direct V2-compatible ERC-20 swap per hop. Each router must be approved by the owner with a verified factory; the actual factory pair must equal the selected pool. No arbitrary selectors, multicalls, delegatecalls or intermediate custody outside the executor; exact allowance is set and reset, and only the previous hop's actual output is spent. Intermediate ERC-20 tokens need not be USDC; full-path simulation tests their actual buy and sell behavior through vetted routers. Pancake V3, Camelot, Equalizer, Beets, and other incompatible routers need separate vetted schemas before simulation. A V2-compatible fork still needs individual review.
+- `execution.cjs`: a configured executor gets simulated through `eth_estimateGas` and `eth_call` at the same recent block and exact 10 USDC input. The final call enforces gas cost in USDC plus 0.02 USDC minimum net. Arbitrum's estimate includes parent-chain data gas; Base uses GasPriceOracle L1 fee upper-bound and operator-fee reads; gas units and native/USDC rate are buffered. Fee caps are included in calls; actual future inclusion costs can vary. Missing fees, missing mappings, stale data, revert, identity mismatch, pause, or insufficient profit fail closed. Only three configured profitable candidates are attempted per scan. A passing simulation expires at its route deadline and is **not** proof of safety: owner-restricted sells, tax changes, rebase, blacklist changes, upgrades, MEV and changing market state may affect future execution. Review tokens and routers independently.
+- **No signing, approvals from the UI, deployment, funding, or broadcasting.** This is intentionally a simulation-only review branch, not audited or production-ready.
+
+## Optional executor simulation configuration
+Set the server-only environment variable `EXECUTOR_CONFIG` to an absolute JSON file path (keep outside this repository, never store private keys). The file maps supported chain IDs to real, independently reviewed and deployed executor and operator addresses, exact vetted router mappings keyed by discovery DEX ID, and fee caps:
+```json
+{
+  "146": {
+    "executor": "REPLACE_WITH_DEPLOYED_EXECUTOR_ADDRESS",
+    "operator": "REPLACE_WITH_CONFIGURED_OPERATOR_ADDRESS",
+    "routers": {"REPLACE_WITH_DEX_ID": "REPLACE_WITH_REVIEWED_V2_ROUTER_ADDRESS"},
+    "maxFeePerGasWei": "REPLACE_WITH_WEI_CAP",
+    "maxPriorityFeePerGasWei": "REPLACE_WITH_TIP_CAP",
+    "maxGasLimit": "REPLACE_WITH_GAS_LIMIT"
+  }
+}
+```
+This is a template, not a deployable configuration. A simulation requires an executor with appropriate test balances, reviewed routers, unpaused for the authorized operator; begin with local test/fork networks, never fund before independent review. Without configuration the dashboard explicitly shows Not verified. No mainnet addresses except native USDC are bundled as execution targets. 
+For Docker configuration mount the reviewed config as a read-only file and pass its in-container path as EXECUTOR_CONFIG.
+
+## Sources
+- Native USDC: https://developers.circle.com/stablecoins/usdc-contract-addresses
+- RPC: https://ethereum.org/developers/docs/apis/json-rpc/
+- Arbitrum fees: https://docs.arbitrum.io/arbitrum-essentials/how-to-estimate-gas
+- Base fees: https://docs.base.org/specifications/transactions/network-fees
+
+## Tests and release
+`npm test` runs fixed-USDC screening tests, mocked-RPC gate tests, and Solidity compile + a local Ganache EVM integration test for access control, exact input, approved pools, allowance cleanup, invalid routes, blocked intermediate sells and token-balance rollback. It does not verify live DEX routers. GitHub Actions checks JS, tests and Docker build; main deployment stays unchanged until review and merge.

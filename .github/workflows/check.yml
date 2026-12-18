@@ -15,6 +15,7 @@ jobs:
           persist-credentials: false
       - run: |
           for file in *.js *.cjs public/*.js; do node --check "$file"; done
-          node test.cjs
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm test
           docker build -t areion:test .
 

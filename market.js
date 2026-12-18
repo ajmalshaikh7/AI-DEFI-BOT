@@ -1,8 +1,11 @@
-const {reconcile,sizes,venues,edges,cycles,rank,matches,cross}=require('./engine')
+const {reconcile,sizes,venues,edges,cycles,rank,eligible,USDC}=require('./engine')
+const {simulate,loadExecutionConfig}=require('./execution.cjs')
 const networks=require('./seed.json')
 async function scan(signal,config){
  const cache=new Map()
- let turn=0,round=0,last=0,backoff=0
+ let round=0,backoff=0
+ let execution={},executionError=""
+ try{execution=loadExecutionConfig()}catch{executionError="Executor configuration invalid; simulation disabled"}
  async function get(url,opts={}){
   const r=await fetch(url,{...opts,signal:AbortSignal.any([signal,AbortSignal.timeout(7000)])})
   if(r.status===429&&url.includes('dexpaprika'))backoff=Date.now()+1000*Math.max(30,Number(r.headers.get('retry-after'))||0)
@@ -44,7 +47,7 @@ async function scan(signal,config){
   name,chain,slug,platform,rpc,root:'https://api.dexpaprika.com/networks/'+slug,
   top:[],venues:[],catalog:new Map(),gasTime:0,rankTime:0
  }))
- let coins,prices
+ let prices
  function later(fn,delay){
   if(signal.aborted)return
   const timer=setTimeout(()=>{signal.removeEventListener('abort',cancel);if(!signal.aborted)fn()},delay)
@@ -55,18 +58,6 @@ async function scan(signal,config){
   try{
    prices=await memo('https://li.quest/v1/chains',55000,j=>new Map(j.chains.map(c=>[c.id,+c.nativeToken.priceUSD])))
    prices.time=Date.now()
-  }catch{}
-  try{
-   coins=await memo('https://api.coingecko.com/api/v3/coins/list?include_platform=true',3600000,list=>{
-    const map=new Map()
-    for(const c of list)for(const [, , ,platform] of networks){
-     const id=c.platforms?.[platform]?.toLowerCase()
-     if(!id)continue
-     const k=platform+':'+id
-     map.set(k,map.has(k)?null:c.id)
-    }
-    return map
-   })
   }catch{}
   later(metadata,60000)
  }
@@ -148,7 +139,7 @@ async function scan(signal,config){
    let batch=[]
    for(const d of selected){
     const p=data.pairs?.find(p=>p.chainId===r.slug&&p.pairAddress.toLowerCase()===d.id)
-    if(p)batch.push(...edges(p,d,{...r,coins}))
+    if(p)batch.push(...edges(p,d,r))
    }
    const eq=selected[0].dex_id==='equalizer'
    if(batch.length&&(eq||selected[0].dex_id.startsWith('syncswap')))batch=await contractRates(batch,r.rpc,eq)
@@ -169,7 +160,7 @@ async function scan(signal,config){
  metadata();discover();gasLoop();priceLoop();later(priceLoop,450)
  return async function tick(scope){
   for(const [k,v] of cache)if(v.until<Date.now())cache.delete(k)
-  const chains=[],all=[],routes=[],lengths={}
+  const chains=[],routes=[],lengths={}
   let paths=0,quotes=0,positive=0,winning=0,discovered=0
   round++
   for(const r of markets){
@@ -180,13 +171,12 @@ async function scan(signal,config){
    }
    discovered+=r.catalog.size
    const usable=reconcile(fresh)
-   const tokens=[...new Map(usable.map(e=>[e.a.id,{id:e.a.id,symbol:e.a.symbol,dec:e.a.dec}])).values()]
+   const poolList=[...new Map(usable.map(e=>[e.pool,{pool:e.pool,dex:e.dex,pair:e.a.symbol+" / "+e.b.symbol,liquidityUsd:e.liquidityUsd,eligible:eligible(e)}])).values()]
    const tracked=new Set(usable.map(e=>e.pool)).size
    const hasGas=r.gas>0&&r.gasTime>Date.now()-ttl
    const error=r.error||r.dataError||(tracked&&!hasGas?'Waiting for gas':!r.rankTime?'Discovering venues':'')
-   chains.push({name:r.name,chain:r.chain,top:r.top,tracked,conflicts:usable.filter(e=>e.conflict).length,tokens,graph:hasGas?usable:[],error,dex:r.catalog.size+' discovered',age:r.tick})
+   chains.push({name:r.name,chain:r.chain,top:r.top,tracked,conflicts:usable.filter(e=>e.conflict).length,pools:poolList,usdc:USDC[r.chain]||null,executorConfigured:!!execution[r.chain],error,dex:r.catalog.size+' discovered',age:r.tick})
    if(!hasGas)continue
-   all.push(...usable)
    if(scope&&scope.chain!==r.chain)continue
    const list=cycles(usable,scope?.balances,round,config)
    const ranked=rank(list,scope?.balances,config)
@@ -197,18 +187,24 @@ async function scan(signal,config){
    paths+=list.length
    routes.push(...ranked.rows)
   }
-  const pairs=config.crossChain?matches(all,scope):[]
-  let issue=''
-  if(pairs.length&&Date.now()-last>15000){
-   last=Date.now()
-   const i=turn++
-   try{
-    const q=await cross(pairs[i%pairs.length],Math.min(config.maxUsd,sizes[Math.floor(i/Math.min(4,pairs.length))%sizes.length]),scope,args=>get('https://li.quest/v1/quote?'+new URLSearchParams(args)),config)
-    if(q){routes.push(q);quotes++;if(q.net>0){positive++;winning++}}
-   }catch(e){issue=e.message.slice(0,85)}
-  }
   routes.sort((a,b)=>b.net-a.net)
-  return {chains,winning,lengths,discovered,seen:chains.reduce((n,r)=>n+r.tracked,0),paths,bridges:pairs.length,bridgeQuote:routes.find(q=>q.cross),routes:routes.slice(0,25),quotes,positive,issue,updated:Date.now()}
+  const shortlist=routes.slice(0,25)
+  for(const q of shortlist){
+   q.simulation={status:'blocked',reason:execution[q.chain]?'Below shortlist threshold or awaiting exact simulation':(executionError||'No reviewed executor configured on this chain')}
+  }
+  // Budget RPC calls: at most three promising, configured routes per scan.
+  const candidates=shortlist.filter(q=>q.net>0&&execution[q.chain]).slice(0,3)
+  await Promise.all(candidates.map(async q=>{
+   const r=markets.find(x=>x.chain===q.chain)
+   const call=async(method,params)=>{
+    const answer=await get(r.rpc,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method,params})})
+    if(answer.error||answer.result==null)throw Error(String(answer.error?.message||'Missing RPC result').slice(0,120))
+    return answer.result
+   }
+   q.simulation=await simulate(q,execution[q.chain],call,prices?.time>Date.now()-120000?prices.get(q.chain):null,
+    r.catalog.get(q.pools[0])?.edges?.find(e=>e.a.id===q.token)?.a.price)
+  }))
+  return {chains,winning,lengths,discovered,seen:chains.reduce((n,r)=>n+r.tracked,0),paths,routes:shortlist,quotes,positive,simulated:shortlist.filter(q=>q.simulation.status==='passed').length,updated:Date.now()}
  }
 }
 module.exports={scan,networks,sizes}

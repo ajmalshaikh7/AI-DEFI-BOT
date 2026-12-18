@@ -1,86 +1,106 @@
-const {key,reject,screened,routes,quote,sizes}=require('./engine')
+const {sizes,venues,edges,cycles,rank,matches,cross}=require('./engine')
 const networks=require('./seed.json')
-const addr=/^0x[0-9a-f]{40}$/i
 async function scan(signal){
  const cache=new Map(),rows=new Map()
- let cursor=0,step=0,attempt=0
- async function get(url){
-  const response=await fetch(url,{signal:AbortSignal.any([signal,AbortSignal.timeout(10000)])})
-  if(!response.ok)throw Error(new URL(url).hostname+' '+response.status)
-  return response.json()
+ let cursor=0,turn=0,last=0
+ async function get(url,opts={}){
+  const r=await fetch(url,{...opts,signal:AbortSignal.any([signal,AbortSignal.timeout(7000)])})
+  if(!r.ok)throw Error(new URL(url).hostname+' '+r.status)
+  return r.json()
  }
- async function memo(url,ttl,transform){
+ async function memo(url,ttl,fn){
   const old=cache.get(url)
   if(old?.until>Date.now())return old.data
-  const data=transform(await get(url))
-  cache.set(url,{until:Date.now()+ttl,data})
+  const data=fn(await get(url))
+  cache.set(url,{data,until:Date.now()+ttl})
   return data
  }
- function ranking(x){
-  const totals=new Map()
-  for(const p of x.protocols){
-   const name=key(p.parentProtocol?.replace('parent#','')||p.name)
-   if(name&&p.total24h>0)totals.set(name,(totals.get(name)||0)+p.total24h)
-  }
-  const top=[...totals].sort((a,b)=>b[1]-a[1]).slice(0,2).map(([n])=>n)
-  if(top.length<2)throw Error('Missing exchange ranking')
-  return top
- }
- async function read([name,chain,slug,platform,stable]){
-  const usdt=stable.toLowerCase()
-  const row={name,seen:0,pools:[],reasons:{},time:Date.now()}
-  const skip=(why,n=1)=>row.reasons[why]=(row.reasons[why]||0)+n
+ async function read([name,chain,slug,platform,rpc],round){
+  const root='https://api.dexpaprika.com/networks/'+slug
+  const row={name,chain,seen:0,edges:[],time:Date.now(),top:[]}
   try{
-   const data=await get('https://api.dexpaprika.com/networks/'+slug+'/pools/search?limit=100&volume_usd_24h_min=100&liquidity_usd_max=2000')
-   const ids=[...new Set(data.results.filter(p=>p.chain===slug&&p.liquidity_usd>0&&p.liquidity_usd<=2000).map(p=>p.id.toLowerCase()).filter(id=>addr.test(id)))]
-   row.seen=ids.length
-   if(!ids.length)return
-   const top=await memo('https://api.llama.fi/overview/dexs/'+(slug==='zksync'?'zksync-era':name)+'?excludeTotalDataChart=true&excludeTotalDataChartBreakdown=true',1800000,ranking)
+   const {top,others}=await memo(root+'/dexes?limit=100',1800000,j=>venues(j.dexes))
    row.top=top
-   for(let i=0;i<ids.length;i+=25){
-    const batch=ids.slice(i,i+25)
-    const dex=slug==='avalanche'?'avalanche':slug
-    const {pairs}=await get('https://api.dexscreener.com/latest/dex/pairs/'+dex+'/'+batch.join(','))
-    for(const id of batch){
-     const p=pairs?.find(p=>p.chainId===dex&&p.pairAddress.toLowerCase()===id)
-     if(!p){skip('Missing second source');continue}
-     const why=reject(p,top)
-     if(why){skip(why);continue}
-     const token=p.baseToken.address.toLowerCase()
-     if(!addr.test(token)||token===usdt){skip('Invalid target');continue}
-     const risk=await get('https://api.gopluslabs.io/api/v1/token_security/'+chain+'?contract_addresses='+token)
-     if(!screened(risk.result?.[token])){skip('Token flags or missing checks');continue}
-     const coins=await memo('https://api.coingecko.com/api/v3/coins/list?include_platform=true',3600000,list=>{
-      const map=new Map()
-      for(const c of list)for(const [network,address] of Object.entries(c.platforms||{})){
-       if(!addr.test(address))continue
-       const k=network+':'+address.toLowerCase()
-       map.set(k,map.has(k)?null:c.id)
-      }
-      return map
-     })
-     const coin=coins.get(platform+':'+token)
-     row.pools.push({id,name,chain,token,coin,usdt,symbol:p.baseToken.symbol,dex:p.dexId,price:+p.priceUsd,liquidity:p.liquidity.usd})
-    }
+   if(!others.length){row.error='No other venues listed';return}
+   others.sort((a,b)=>b.volume_usd_24h-a.volume_usd_24h)
+   const dex=others[round%others.length]
+   const pools=await get(root+'/pools/search?limit=100&detailed=true&dex_name='+encodeURIComponent(dex.dex_id))
+   const batch=pools.results.filter(p=>p.chain===slug&&p.dex_id===dex.dex_id&&p.tokens.length===2)
+   const start=(Math.floor(round/others.length)*25)%Math.max(1,batch.length)
+   const selected=batch.slice(start).concat(batch.slice(0,start)).slice(0,25)
+   row.seen=selected.length
+   if(!row.seen){row.error='No pairs returned';return}
+   const [pairs,price,gas,coins]=await Promise.all([
+    get('https://api.dexscreener.com/latest/dex/pairs/'+slug+'/'+selected.map(p=>p.id).join(',')),
+    memo('https://li.quest/v1/chains',60000,j=>new Map(j.chains.map(c=>[c.id,+c.nativeToken.priceUSD]))).catch(()=>null),
+    get(rpc,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',method:'eth_gasPrice',params:[],id:1})}).catch(()=>null),
+    memo('https://api.coingecko.com/api/v3/coins/list?include_platform=true',3600000,list=>{
+     const map=new Map()
+     for(const c of list)for(const [, , ,platform] of networks){
+      const id=c.platforms?.[platform]?.toLowerCase()
+      if(!id)continue
+      const k=platform+':'+id
+      map.set(k,map.has(k)?null:c.id)
+     }
+     return map
+    }).catch(()=>null)
+   ])
+   row.gas=Number(gas?.result)*price?.get(chain)/1e18
+   if(!(row.gas>0))row.error='Gas unavailable'
+   row.bridgeIds=!!coins
+   for(const d of selected){
+    const p=pairs.pairs?.find(p=>p.chainId===slug&&p.pairAddress.toLowerCase()===d.id.toLowerCase())
+    if(p)row.edges.push(...edges(p,d,{chain,name,platform,coins,gas:row.gas}))
    }
-  }catch(e){row.error=e.message.slice(0,80);row.pools=[]}
-  finally{rows.set(name,row)}
- }
- return async function tick(){
-  for(const [k,v] of cache)if(v.until<Date.now())cache.delete(k)
-  await Promise.all(Array.from({length:3},()=>read(networks[cursor++%networks.length])))
-  for(const [k,v] of rows)if(Date.now()-v.time>120000)rows.delete(k)
-  const chains=[...rows.values()],pools=chains.flatMap(r=>r.pools)
-  const paths=routes(pools)
-  let estimate=null,issue=''
-  if(paths.length){
-   const [a,b]=paths[attempt++%paths.length]
-   const size=sizes[step%sizes.length]
-   if(attempt%paths.length===0)step++
-   try{estimate=await quote(a,b,size,args=>get('https://li.quest/v1/quote?'+new URLSearchParams(args)))}
-   catch(e){issue=e.message.slice(0,90)}
+   if(!row.edges.length)row.error='No pair prices for this batch'
+   row.dex=dex.dex_name
+   row.other=others.map(d=>d.dex_id)
+  }catch(e){row.error=e.message.slice(0,80)}
+  finally{
+   const old=rows.get(chain)
+   if(old&&old.time>Date.now()-150000&&row.top.join()===old.top.join()){
+    const fresh=new Set(row.edges.map(e=>e.pool))
+    for(const e of row.edges)e.time=row.time
+    row.edges.push(...old.edges.filter(e=>!fresh.has(e.pool)&&e.time>Date.now()-150000).map(e=>({...e,gas:row.gas})))
+    row.edges=row.edges.slice(0,200)
+   }
+   for(const e of row.edges)e.time??=row.time
+   rows.set(chain,row)
   }
-  return {chains,eligible:pools.length,seen:chains.reduce((n,r)=>n+r.seen,0),paths:paths.length,estimate,issue,updated:Date.now()}
+ }
+ return async function tick(scope){
+  for(const [k,v] of cache)if(v.until<Date.now())cache.delete(k)
+  const n=cursor++
+  await read(networks[n%networks.length],Math.floor(n/networks.length))
+  const chains=[],all=[],routes=[]
+  let paths=0,quotes=0,positive=0
+  for(const r of rows.values()){
+   const usable=r.edges.filter(e=>Date.now()-e.time<150000)
+   const tokens=[...new Map(usable.map(e=>[e.a.id,{id:e.a.id,symbol:e.a.symbol,dec:e.a.dec}])).values()]
+   const tracked=usable.length/2
+   chains.push({name:r.name,chain:r.chain,top:r.top,tracked,tokens,graph:r.gas>0&&Date.now()-r.time<=120000?usable:[],error:r.error,dex:r.dex,age:r.time})
+   if(!(r.gas>0)||Date.now()-r.time>120000)continue
+   all.push(...usable)
+   if(scope&&scope.chain!==r.chain)continue
+   const list=cycles(usable,scope?.balances)
+   const ranked=rank(list,scope?.balances)
+   quotes+=ranked.count
+   positive+=ranked.positive
+   paths+=list.length
+   routes.push(...ranked.rows)
+  }
+  const pairs=matches(all,scope)
+  let issue=''
+  if(pairs.length&&Date.now()-last>15000){
+   last=Date.now()
+   const i=turn++
+   try{
+    const q=await cross(pairs[i%pairs.length],sizes[Math.floor(i/Math.min(4,pairs.length))%sizes.length],scope,args=>get('https://li.quest/v1/quote?'+new URLSearchParams(args)))
+    if(q){routes.push(q);quotes++;if(q.net>0)positive++}
+   }catch(e){issue=e.message.slice(0,85)}
+  }
+  routes.sort((a,b)=>b.net-a.net)
+  return {chains,seen:chains.reduce((n,r)=>n+r.tracked,0),paths,bridges:pairs.length,bridgeQuote:routes.find(q=>q.cross),routes:routes.slice(0,25),quotes,positive,issue,updated:Date.now()}
  }
 }
 module.exports={scan,networks,sizes}

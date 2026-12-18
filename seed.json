@@ -4,62 +4,62 @@
   137,
   "polygon",
   "polygon-pos",
-  "0xc2132D05D31c914a87C6611C10748AEb04B58e8F"
+  "https://polygon-bor-rpc.publicnode.com"
  ],
  [
   "Avalanche",
   43114,
   "avalanche",
   "avalanche",
-  "0x9702230A8Ea53601f5cD2dc00fDBc13d4dF4A8c7"
+  "https://api.avax.network/ext/bc/C/rpc"
  ],
  [
   "Optimism",
   10,
   "optimism",
   "optimistic-ethereum",
-  "0x94b008aA00579c1307B0EF2c499aD98a8ce58e58"
+  "https://mainnet.optimism.io"
  ],
  [
   "Sonic",
   146,
   "sonic",
   "sonic",
-  "0x6047828dc181963ba44974801FF68e538dA5eaF9"
+  "https://rpc.soniclabs.com"
  ],
  [
   "Mantle",
   5000,
   "mantle",
   "mantle",
-  "0x201EBa5CC46D216Ce6DC03F6a759e8E766e956aE"
+  "https://rpc.mantle.xyz"
  ],
  [
   "Linea",
   59144,
   "linea",
   "linea",
-  "0xA219439258ca9da29E9Cc4cE5596924745e12B93"
+  "https://rpc.linea.build"
  ],
  [
   "Celo",
   42220,
   "celo",
   "celo",
-  "0x617f3112bf5397D0467D315cC709EF968D9ba546"
+  "https://forno.celo.org"
  ],
  [
   "Cronos",
   25,
   "cronos",
   "cronos",
-  "0x66e428c3f67a68878562e79A0234c1F83c208770"
+  "https://evm.cronos.org"
  ],
  [
   "zkSync",
   324,
   "zksync",
   "zksync",
-  "0x493257fD37EDB34451f62EDf8D2a0C418852bA4C"
+  "https://mainnet.era.zksync.io"
  ]
 ]

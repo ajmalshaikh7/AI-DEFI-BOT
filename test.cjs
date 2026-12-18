@@ -1,27 +1,30 @@
 const assert=require('node:assert/strict')
-const {quote,reject,screened,sizes,routes}=require('./engine')
-const networks=require('./seed.json')
-assert(networks.every(([,id])=>![1,56,1151111081099710].includes(id)))
-assert.equal(sizes.length,20)
-assert(sizes.includes(.333)&&sizes.at(-1)===10)
-const p={priceUsd:1,marketCap:1e6,liquidity:{usd:2000},priceChange:{h24:-5},volume:{h24:1000},dexId:'small'}
-assert(!reject(p,['uni']))
-for(const bad of [{marketCap:null},{marketCap:1000001},{liquidity:{usd:2001}},{priceChange:{}},{priceChange:{h24:5.01}},{volume:{h24:999}},{dexId:'uniswap'}])assert(reject({...p,...bad},['uniswap']))
-assert(!screened({is_open_source:'1'}))
-const a={chain:137,token:'a',usdt:'u',coin:'abc',price:2},b={...a,chain:10,price:3,token:'b',usdt:'v'}
-assert.equal(routes([a,b]).length,1)
-assert(!routes([a,{...b,coin:'other'}]).length)
-assert(!routes([a,{...b,chain:a.chain}]).length)
+const {sizes,venues,cycles,rank,matches,cross}=require('./engine')
+assert(sizes.includes(.004)&&sizes.includes(.333))
+assert(!require('./seed.json').some(n=>[1,56,1151111081099710].includes(n[1])))
+const book=venues(['a_v2','a_v3','b','c'].map((dex_id,i)=>({dex_id,volume_usd_24h:[3,3,5,4][i]})))
+assert.deepEqual(book.top,['a','b'])
+assert.equal(book.others[0].dex_id,'c')
+const asset=(id,chain=137)=>({id,chain,price:1,dec:6,symbol:id,coin:id})
+const edge=(a,b,pool,rate=1,chain)=>({a:asset(a,chain),b:asset(b,chain),pool,rate,depth:1000,gas:1e-9})
+const graph=[edge('x','y','p'),edge('y','x','p'),edge('y','z','q'),edge('z','x','r',1.05)]
+const list=cycles(graph,{x:.004})
+assert.equal(list.length,1)
+assert.equal(cycles(graph,{}).length,0)
+assert.equal(rank(list,{x:.003}).count,0)
+const q=rank(list,{x:.004})
+assert.equal(q.count,1)
+assert(q.rows[0].net<0&&q.rows[0].output>.004)
+assert(rank(list).rows[0].net>0)
+assert.equal(rank([[{...graph[0],gas:NaN},graph[1]]]).count,0)
+const remote=edge('y','x','s',1.1,10)
+assert.equal(matches([...graph,remote],{chain:137,balances:{x:1}}).length,1)
+const fake=async r=>({action:{...r,fromChainId:r.fromChain,toChainId:r.toChain,fromToken:{address:r.fromToken},toToken:{address:r.toToken}},estimate:{feeCosts:[],gasCosts:[{amountUSD:'0.01'}],toAmountMin:r.fromAmount},includedSteps:[{type:'cross'}]})
 async function test(){
- let legs=[]
- const mock=async r=>{
-  legs.push([r.fromToken,r.toToken,r.fromAmount])
-  return {action:{...r,fromChainId:r.fromChain,toChainId:r.toChain,fromToken:{address:r.fromToken},toToken:{address:r.toToken}},estimate:{feeCosts:[],gasCosts:[{amountUSD:'0.01'}],toAmountMin:String(+r.fromAmount+1000)}}
- }
- const q=await quote(a,b,.333,mock)
- assert.deepEqual(legs,[['u','a','333000'],['a','b','334000'],['b','v','335000'],['v','u','336000']])
- assert(Math.abs(q.net+.036)<1e-9)
- await assert.rejects(quote(a,b,1,async r=>{const q=await mock(r);delete q.estimate.gasCosts;return q}))
- console.log('Paper scan checks passed')
+ const path=[graph[0],remote]
+ const z=await cross(path,1,null,fake)
+ assert(z.cross&&z.gas>.02&&z.net>0)
+ await assert.rejects(cross(path,1,null,async r=>({...await fake(r),includedSteps:[{type:'swap'}]})))
+ console.log('Paper routing tests passed')
 }
 test().catch(e=>{console.error(e);process.exitCode=1})

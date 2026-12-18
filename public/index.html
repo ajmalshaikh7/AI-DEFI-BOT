@@ -1,15 +1,23 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>areiōn</title><link rel="stylesheet" href="/style.css"><script src="/console.js" defer></script></head>
-<body><main>
-<header><h1><svg viewBox="0 0 54 36" aria-hidden="true"><defs><linearGradient id="ink"><stop stop-color="#38ecff"/><stop offset=".56" stop-color="#ab73ff"/><stop offset="1" stop-color="#ff57ba"/></linearGradient></defs><path fill="url(#ink)" d="M0 31 29 5 53 1 42 12 31 13 17 26ZM15 35 34 16 43 15 35 34 32 23Z"/></svg>areiōn</h1><button id="wallet">Connect wallet</button></header>
-<section class="hero"><div><strong>Paper mode</strong><h2 id="phase" aria-live="polite">Connecting</h2><p id="note">No money will move.</p></div><button id="toggle" disabled>Start scan</button></section>
-<div class="stats">
-<section>Pools checked<b id="seen">—</b></section>
-<section>Pools that passed<b><span id="eligible">—</span><small> / 100</small></b></section>
-<section>Trips priced<b id="quotes">—</b></section>
-<section>Positive estimates<b id="positive">—</b></section>
-</div>
-<section><h3>Cross-chain trips</h3><p id="trip">Waiting for prices.</p><p id="detail"></p></section>
-<section><div class="line"><h3>Networks</h3><small id="time"></small></div><div id="chains"></div></section>
-<section><details><summary>Scan rules</summary><p>We skip each network’s two leading exchanges by reported daily volume. We check tokens for risk flags. These checks cannot guarantee safety.</p><p>Market cap up to $1 million · Liquidity up to $2,000 · Daily volume at least $1,000 · Daily change within ±5% · Any pool age</p><p id="sizes"></p><p>Trips buy a token, bridge it, sell it and bring USDT back. Estimates use minimum quoted amounts and gas, assuming 1 USDT = $1. Providers may use other pools. The four steps can’t be guaranteed together.</p></details></section>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>areiōn</title><link rel="stylesheet" href="/style.css"><script defer src="/engine.js"></script><script defer src="/console.js"></script></head>
+<body><header><nav><b><svg viewBox="0 0 54 36" aria-hidden="true"><path fill="#58ddc3" d="M0 31 29 5 53 1 42 12 31 13 17 26ZM15 35 34 16 43 15 35 34 32 23Z"/></svg>areiōn</b><div id="tabs"><button aria-current="page">Intelligence</button><button>Pools</button><button>Activity</button><button>Settings</button></div><button id="wallet">Connect wallet</button></nav></header>
+<main>
+<div class="line"><div><small id="mode">ALL NETWORKS · PAPER MODE</small><h1 id="title">Intelligence</h1></div><div class="line"><span id="phase">Connecting</span><button id="toggle" disabled>Start scan</button></div></div>
+<p id="notice" role="status"></p>
+<article>
+<section class="hero">
+<div><small>BEST ESTIMATED NET</small><h2 id="best">—</h2><div id="bestRoute"></div><p id="note">Looking for round trips</p></div>
+<div><div class="line">Recent best estimates <span id="samples"></span></div><canvas id="chart" width="900" height="180" aria-label="Best estimated net in USD per scan"></canvas><div class="line"><span id="since"></span><span id="time"></span></div></div>
+</section>
+<section class="stats">
+<div>Pools priced<b id="seen">—</b></div><div>Routes found<b id="paths">—</b></div><div>Sizes tested<b id="quotes">—</b></div><div>Positive estimates<b id="positive">—</b></div><div>Wallet<b id="account">Detached</b></div>
+</section>
+<div class="line"><h3>Competing routes</h3><button id="more">Show all</button></div>
+<p>Live pool data · Modeled swaps · USD net after estimated fees and gas</p>
+<section class="scroll"><table><thead><tr><th>Path &amp; exchanges</th><th>Input</th><th>Est. output</th><th>Gas (USD)</th><th>Net (USD)</th><th>Network</th></tr></thead><tbody id="results"></tbody></table><p id="empty"></p></section>
+<p id="bridge"></p><p>Best tested size per path. Estimates use a 0.30% fee per swap and approximate price impact. They are not executable quotes. No funds move.</p>
+</article>
+<article hidden><h3>Markets by network</h3><p>Two largest exchange families by reported daily volume excluded per network.</p><section id="chains"></section></article>
+<article hidden><h3>Recent scans</h3><p>Last 30 updates in this tab</p><section id="events"></section></article>
+<article hidden><h3>Paper scanner</h3><section><h4>Starting token</h4><p>Detached scans use all priced tokens. Connect a wallet to filter locally to held ERC-20 tokens on its active network. No signing or approvals. Click the account to detach.</p><h4>Test sizes · USD equivalent</h4><p id="sizes"></p><h4>How we estimate</h4><p>Each route returns to its starting token. We model two to five swaps using live pair prices and reported depth. Gas uses the network gas price and a budget of 60,000 units plus 120,000 per swap. Cross-chain estimates use two swaps and direct bridge quotes where available.</p><p>Actual pool curves, fees, approval costs, token taxes, rollup data fees and settlement delays can change the result. No safety or execution checks are implied.</p></section></article>
 </main></body></html>

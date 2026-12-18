@@ -35,7 +35,7 @@ async function scan(signal){
    const ids=[...new Set(data.results.filter(p=>p.chain===slug&&p.liquidity_usd>0&&p.liquidity_usd<=2000).map(p=>p.id.toLowerCase()).filter(id=>addr.test(id)))]
    row.seen=ids.length
    if(!ids.length)return
-   const top=await memo('https://api.llama.fi/overview/dexs/'+name+'?excludeTotalDataChart=true&excludeTotalDataChartBreakdown=true',1800000,ranking)
+   const top=await memo('https://api.llama.fi/overview/dexs/'+(slug==='zksync'?'zksync-era':name)+'?excludeTotalDataChart=true&excludeTotalDataChartBreakdown=true',1800000,ranking)
    row.top=top
    for(let i=0;i<ids.length;i+=25){
     const batch=ids.slice(i,i+25)

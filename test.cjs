@@ -21,4 +21,13 @@ assert.equal(migrateSettings({maxUsd:10,maxSwaps:12,crossChain:true}).maxSwaps,5
 assert.throws(()=>settings({crossChain:true}))
 assert.throws(()=>settings({maxSwaps:6}))
 assert.equal(cycles(reconcile([edge(u,x,'1',1.8),edge(x,y,'2'),edge(y,u,'3')])).length,0)
+const older=structuredClone(graph)
+older[1].a.dec=5
+assert.equal(cycles(older).length,0)
+const paths=Array.from({length:20},(_,i)=>[
+ edge(u,x,'in-'+i),edge(x,y,'middle-'+i),edge(y,u,'exit-'+i,1.05-i/1000)
+])
+const shortlist=rank(paths,null,settings({}),q=>q.pools[0]==='in-19')
+assert.equal(shortlist.rows.length,16)
+assert.equal(shortlist.rows.at(-1).pools[0],'in-19')
 console.log('USDC route screening tests passed')

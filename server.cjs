@@ -4,7 +4,7 @@ const market=require('./market')
 const dir=process.env.DATA_DIR||path.join(__dirname,'data')
 fs.mkdirSync(dir,{recursive:true})
 const file=path.join(dir,'bsc-state.json')
-const {settings,defaults,migrateSettings}=require('./engine')
+const {settings,defaults,migrateSettings,simulationStatus}=require('./engine')
 const saved=fs.existsSync(file)?JSON.parse(fs.readFileSync(file,'utf8')):{}
 const running=saved.running===true
 const config=migrateSettings(saved.config||{})
@@ -15,6 +15,13 @@ function clearResults(){
 }
 function prune(){
  if(state.updated&&Date.now()-state.updated>45000){clearResults();state.phase='Refreshing'}
+}
+function snapshot(){
+ prune()
+ const now=Date.now()
+ const routes=state.routes.map(q=>simulationStatus(q.simulation,now)==='expired'
+  ?{...q,simulation:{...q.simulation,status:'expired',reason:'Expired. Wait for a fresh simulation.'}}:q)
+ return {...state,routes,simulated:routes.filter(q=>q.simulation?.status==='passed').length}
 }
 function control(on){
  worker?.abort()
@@ -58,8 +65,7 @@ http.createServer(async(req,res)=>{
  if(req.method==='GET'){
   if(req.url==='/health')return send(200,{phase:state.phase})
   if(req.url==='/api/state'||/^\/api\/state\?chain=\d+$/.test(req.url)){
-   prune()
-   return send(200,state)
+   return send(200,snapshot())
   }
   if(Object.hasOwn(files,req.url)){
    const f=files[req.url]
@@ -85,7 +91,7 @@ http.createServer(async(req,res)=>{
   }
   const on=req.url.endsWith('start')
   if(on!==state.running)control(on)
-  return send(200,{...state,chains:[]})
+  return send(200,{...snapshot(),chains:[]})
  }
  send(404,{error:'Not found'})
 }).listen(8794,process.env.CONTAINER==='1'?'0.0.0.0':'127.0.0.1',()=>{

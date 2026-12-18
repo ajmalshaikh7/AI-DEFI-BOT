@@ -1,49 +1,202 @@
+'use strict'
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict')
-const solc=require('solc'),ganache=require('ganache'),{BrowserProvider,ContractFactory,Interface}=require('ethers')
+const solc=require('solc'),{spawn}=require('node:child_process'),{createInterface}=require('node:readline')
+const {JsonRpcProvider,ContractFactory,Contract,keccak256,solidityPacked}=require('ethers')
+const {USDC,cycles,rank}=require('./engine')
+const {buildCalls,simulate,executor,router,AMOUNT,FLOOR}=require('./execution.cjs')
+const {feePrices}=require('./market')
 const sources=Object.fromEntries(['AreionExecutor.sol','Mock.sol'].map(file=>['contracts/'+file,{content:fs.readFileSync('contracts/'+file,'utf8')}]))
-const compiled=JSON.parse(solc.compile(JSON.stringify({language:'Solidity',sources,settings:{optimizer:{enabled:true,runs:200},viaIR:true,evmVersion:'shanghai',outputSelection:{'*':{'*':['abi','evm.bytecode.object']}}}}),{import:p=>{try{return {contents:fs.readFileSync(path.join('node_modules',p),'utf8')}}catch{return {error:'Not found '+p}}}}))
-const errors=(compiled.errors||[]).filter(e=>e.severity==='error');if(errors.length)throw Error(errors.map(e=>e.formattedMessage).join('\n'))
-;(async()=>{
- const node=ganache.provider({chain:{chainId:31337,hardfork:'shanghai'},logging:{quiet:true}})
- const p=new BrowserProvider(node),owner=await p.getSigner(0),operator=await p.getSigner(1),stranger=await p.getSigner(2)
- const deploy=async(file,name,args=[])=>{const artifact=compiled.contracts['contracts/'+file][name];const c=await new ContractFactory(artifact.abi,artifact.evm.bytecode.object,owner).deploy(...args);await c.waitForDeployment();return c}
- const send=async t=>(await t).wait()
- const tokens=await Promise.all(['USDC','A','B'].map(name=>deploy('Mock.sol','MockToken',[name])))
- const [u,a,b]=tokens,addresses=await Promise.all(tokens.map(t=>t.getAddress()))
- const e=await deploy('AreionExecutor.sol','AreionExecutor',[addresses[0],await operator.getAddress()]),ex=await e.getAddress()
- const routers=[]
- for(let i=0;i<3;i++){
-  const r=await deploy('Mock.sol','MockRouter',[addresses[i],addresses[(i+1)%3],i===2?10300:10000])
-  const target=await r.getAddress();await send(tokens[(i+1)%3].mint(target,1000000000n));await send(e.setRouter(target,target));routers.push(r)
- }
- await send(u.mint(ex,50000000n))
- const iface=new Interface(['function swapExactTokensForTokens(uint256,uint256,address[],address,uint256)'])
- const deadline=async()=>BigInt((await p.getBlock('latest')).timestamp+50)
- const route=async d=>Promise.all(routers.map(async(r,i)=>({target:await r.getAddress(),pool:await r.pair(),data:iface.encodeFunctionData('swapExactTokensForTokens',[0,1,[addresses[i],addresses[(i+1)%3]],ex,d])})))
- let d=await deadline(),calls=await route(d)
- await assert.rejects(e.connect(operator).executeRoute.staticCall(calls,10000000,20000,d)) // paused
- await send(e.setPaused(false))
- d=await deadline();calls=await route(d)
- await assert.rejects(e.connect(stranger).executeRoute.staticCall(calls,10000000,20000,d))
- assert.equal(await e.connect(operator).executeRoute.staticCall(calls,10000000,20000,d),300000n)
- await send(e.connect(operator).executeRoute(calls,10000000,20000,d,{gasLimit:1000000}))
- assert.equal(await u.balanceOf(ex),50300000n)
- assert.equal(await a.balanceOf(ex),0n);assert.equal(await b.balanceOf(ex),0n)
- for(let i=0;i<3;i++)assert.equal(await tokens[i].allowance(ex,await routers[i].getAddress()),0n)
- await send(routers[2].setBlocked(true))
- d=await deadline();calls=await route(d)
- const snapshot=await Promise.all(routers.map(async(r,i)=>tokens[i].balanceOf(await r.getAddress())))
- await assert.rejects(e.connect(operator).executeRoute.staticCall(calls,10000000,20000,d))
- await assert.rejects(send(e.connect(operator).executeRoute(calls,10000000,20000,d,{gasLimit:1000000})))
- assert.equal(await u.balanceOf(ex),50300000n)
- assert.deepEqual(await Promise.all(routers.map(async(r,i)=>tokens[i].balanceOf(await r.getAddress()))),snapshot)
- await send(routers[2].setBlocked(false));await send(routers[2].setMultiplier(9990))
- d=await deadline();calls=await route(d)
- await assert.rejects(e.connect(operator).executeRoute.staticCall(calls,10000000,20000,d))
- await assert.rejects(send(e.connect(operator).executeRoute(calls,10000000,20000,d,{gasLimit:1000000})))
- assert.equal(await u.balanceOf(ex),50300000n)
- await assert.rejects(e.connect(operator).executeRoute.staticCall([{...calls[0],pool:calls[1].pool},...calls.slice(1)],10000000,20000,d))
- await assert.rejects(e.connect(operator).withdraw.staticCall(addresses[0],1))
- console.log('Solidity compiled; atomic route, gas-aware floor, allowances, blocked sell, rollback and access tests passed on local EVM')
- await node.disconnect()
-})().catch(e=>{console.error(e);process.exitCode=1})
+const compiled=JSON.parse(solc.compile(JSON.stringify({language:'Solidity',sources,settings:{
+  optimizer:{enabled:true,runs:200},viaIR:true,evmVersion:'shanghai',
+  outputSelection:{'*':{'*':['abi','evm.bytecode.object','evm.deployedBytecode.object']}}
+}}),{import:p=>{try{return {contents:fs.readFileSync(path.join('node_modules',p),'utf8')}}catch{return {error:'Not found '+p}}}}))
+const errors=(compiled.errors||[]).filter(e=>e.severity==='error')
+if(errors.length)throw Error(errors.map(e=>e.formattedMessage).join('\n'))
+const mock=compiled.contracts['contracts/Mock.sol']
+const artifact=compiled.contracts['contracts/AreionExecutor.sol'].AreionExecutor
+const chain=146
+const cap=20_000_000_000n, reserve=1000n
+// Only start a disposable, locally bound node. No external RPC or wallet
+// configuration is read by this test. Never echo the node's account output.
+async function localNode(){
+  const arch=process.arch==='x64'?'amd64':process.arch
+  const name=process.platform==='win32'?'anvil.exe':'anvil'
+  const bin=require.resolve('@foundry-rs/anvil-'+process.platform+'-'+arch+'/bin/'+name)
+  const child=spawn(bin,['--host','127.0.0.1','--port','0','--chain-id',String(chain),
+    '--hardfork','shanghai','--no-cors'],{stdio:['ignore','pipe','ignore']})
+  const cleanup=()=>child.kill()
+  process.once('exit',cleanup)
+  try{
+    const port=await new Promise((resolve,reject)=>{
+      const timer=setTimeout(()=>reject(Error('Local Anvil startup timeout')),10000)
+      timer.unref()
+      child.once('error',reject)
+      child.once('exit',()=>reject(Error('Local Anvil stopped')))
+      const lines=createInterface({input:child.stdout})
+      lines.on('line',line=>{
+        const m=line.match(/Listening on 127\.0\.0\.1:(\d+)/)
+        if(m){clearTimeout(timer);resolve(m[1])}
+      })
+    })
+    return {url:'http://127.0.0.1:'+port,close(){process.off('exit',cleanup);cleanup()}}
+  }catch(err){cleanup();throw err}
+}
+async function main(){
+  const node=await localNode()
+  const p=new JsonRpcProvider(node.url,undefined,{cacheTimeout:-1,pollingInterval:25,batchMaxCount:1})
+  const rpc=(method,params=[])=>p.send(method,params)
+  try{
+    const owner=await p.getSigner(0),operator=await p.getSigner(1),stranger=await p.getSigner(2)
+    const deploy=async (a,args=[])=>{
+      const c=await new ContractFactory(a.abi,a.evm.bytecode.object,owner).deploy(...args)
+      await c.waitForDeployment()
+      return c
+    }
+    const send=async tx=>(await tx).wait()
+    const usdc=USDC[chain]
+    await rpc('anvil_setCode',[usdc,'0x'+mock.MockToken.evm.deployedBytecode.object])
+    const u=new Contract(usdc,mock.MockToken.abi,owner)
+    const tokens=[u]
+    for(const name of ['A','B','C','D'])tokens.push(await deploy(mock.MockToken,[name]))
+    const addresses=await Promise.all(tokens.map(async t=>(await t.getAddress()).toLowerCase()))
+    await assert.rejects(deploy(artifact,[addresses[1],operator.address]))
+    const e=await deploy(artifact,[usdc,operator.address])
+    const ex=await e.getAddress(), op=e.connect(operator)
+    assert.equal(e.interface.getFunction('executeRoute').selector,executor.getFunction('executeRoute').selector)
+    assert.equal(e.interface.getFunction('executionPolicy').selector,executor.getFunction('executionPolicy').selector)
+    const reject=async (tx,name)=>{
+      await assert.rejects(tx,err=>err.revert?.name===name||err.data?.slice?.(0,10)===e.interface.getError(name).selector,
+        'Expected '+name)
+    }
+    await reject(e.setPaused.staticCall(false),'BadConfiguration')
+    await reject(op.setFeePolicy.staticCall(cap,1n),'OwnerOnly')
+    await reject(op.setOperator.staticCall(stranger.address),'OwnerOnly')
+    await reject(op.setRouter.staticCall(usdc,usdc),'OwnerOnly')
+    await reject(e.setFeePolicy.staticCall(0n,1n),'BadConfiguration')
+    await reject(e.setFeePolicy.staticCall(cap,0n),'BadConfiguration')
+    await send(e.setFeePolicy(cap,reserve))
+    const config={executor:ex.toLowerCase(),operator:operator.address.toLowerCase(),maxFee:cap,
+      executorCodeHash:keccak256(await p.getCode(ex)),tip:1_000_000n,maxGas:1_000_000n,routers:{}}
+    const asset=i=>({id:addresses[i],symbol:['USDC','A','B','C','D'][i],dec:6,price:1,chain,name:'Sonic'})
+    async function makeHop(i,j){
+      const r=await deploy(mock.MockRouter,[addresses[i],addresses[j],j===0?10300:10000])
+      const target=await r.getAddress(),pool=await r.pair()
+      await send(tokens[j].mint(target,1_000_000_000n))
+      await send(e.setRouter(target,target))
+      const dexId='router_'+i+'_'+j
+      config.routers[dexId]=target.toLowerCase()
+      return {i,j,r,target,pool,edge:{a:asset(i),b:asset(j),dex:'Local V2',dexId,pool,gas:1e-10,
+        rate:j===0?1.03:1,depth:50000,liquidityUsd:100000}}
+    }
+    const hops=[await makeHop(0,1),await makeHop(1,2),await makeHop(2,0)]
+    const candidate=path=>{
+      const graph=path.map(h=>({...h.edge,observedAt:Date.now()}))
+      const rows=rank(cycles(graph)).rows
+      assert.equal(rows.length,1)
+      return rows[0]
+    }
+    const calls=buildCalls(candidate(hops),config)
+    const time=async()=>Number((await p.getBlock('latest')).timestamp)
+    const deadline=async()=>await time()+45
+    const args=async()=>[calls,AMOUNT,FLOOR+reserve,await deadline()]
+    const balanceSnapshot=async()=>Promise.all([
+      ...tokens.map(t=>t.balanceOf(ex)),
+      ...hops.flatMap(h=>[tokens[h.i].balanceOf(h.target),tokens[h.j].balanceOf(h.target),tokens[h.i].allowance(ex,h.target)])
+    ])
+    const rollback=async()=>{
+      const before=await balanceSnapshot()
+      await assert.rejects(send(op.executeRoute(...await args(),{gasLimit:1_000_000n})),
+        err=>err.receipt?.status===0&&err.receipt.gasUsed>0n)
+      assert.deepEqual(await balanceSnapshot(),before)
+    }
+    await reject(op.executeRoute.staticCall(...await args()),'ExecutionDisabled')
+    await send(e.setPaused(false))
+    await reject(e.setFeePolicy.staticCall(cap,1000n),'PauseFirst')
+    await reject(e.withdraw.staticCall(usdc,1n),'PauseFirst')
+    await reject(e.connect(stranger).executeRoute.staticCall(...await args()),'ExecutionDisabled')
+    await reject(op.executeRoute.staticCall(...await args()),'InsufficientUSDC')
+    await send(u.mint(ex,50_000_000n))
+    const verify=async path=>{
+      const before=await balanceSnapshot()
+      const fullRouteCalls=[]
+      const reads=async(method,params)=>{
+        assert(['eth_call','eth_estimateGas','eth_getCode','eth_getBlockByNumber','eth_chainId'].includes(method))
+        if(method==='eth_call'&&params[0].data.startsWith(executor.getFunction('executeRoute').selector))fullRouteCalls.push(params)
+        return rpc(method,params)
+      }
+      const rates=feePrices(chain,'1',{chainId:chain,address:usdc,decimals:6,priceUSD:'1'},Date.now())
+      const result=await simulate(candidate(path),config,reads,rates)
+      assert.deepEqual(await balanceSnapshot(),before,'Read-only simulation changed balances')
+      assert.equal(fullRouteCalls.length,1)
+      if(result.status==='passed'){
+        assert.equal(result.output,10.3)
+        assert.equal(fullRouteCalls[0][1],'0x'+result.block.toString(16))
+        assert(result.net>=0.02)
+      }
+      return result
+    }
+    const verified=await verify(hops)
+    assert.equal(verified.status,'passed',verified.reason)
+    await reject(op.executeRoute.staticCall(calls,AMOUNT-1n,FLOOR+reserve,await deadline()),'InvalidTradeLimits')
+    await reject(op.executeRoute.staticCall(calls,AMOUNT,FLOOR+reserve-1n,await deadline()),'InvalidTradeLimits')
+    await reject(op.executeRoute.staticCall(calls,AMOUNT,FLOOR+reserve,(await time())-1),'InvalidDeadline')
+    await reject(op.executeRoute.staticCall(calls,AMOUNT,FLOOR+reserve,(await time())+61),'InvalidDeadline')
+    const checkInvalid=async (i,changes,reason)=>{
+      const altered=calls.map((c,j)=>j===i?{...c,...changes}:c)
+      await reject(op.executeRoute.staticCall(altered,AMOUNT,FLOOR+reserve,await deadline()),reason)
+    }
+    const instruction=(pool,out)=>solidityPacked(['bytes4','address','address','uint256'],[
+      router.getFunction('swapExactTokensForTokens').selector,pool,out,1n])
+    await checkInvalid(0,{data:'0xdeadbeef'+calls[0].data.slice(10)},'InvalidInstruction')
+    await checkInvalid(0,{data:calls[0].data+'00'},'InvalidInstruction')
+    await checkInvalid(0,{target:stranger.address},'UnauthorizedRouter')
+    await checkInvalid(0,{data:instruction(hops[1].pool,addresses[1])},'WrongPool')
+    await checkInvalid(1,{data:instruction(hops[0].pool,addresses[2])},'InvalidRoute')
+    await checkInvalid(1,{data:instruction(hops[1].pool,usdc)},'InvalidRoute')
+    await checkInvalid(2,{data:instruction(hops[2].pool,addresses[3])},'InvalidRoute')
+    await send(e.setRouter(hops[0].target,'0x'+'0'.repeat(40)))
+    await reject(op.executeRoute.staticCall(...await args()),'UnauthorizedRouter')
+    await send(e.setRouter(hops[0].target,hops[0].target))
+
+    // Local mined transaction with an effective price above the cap must revert.
+    const beforeCap=await balanceSnapshot()
+    await assert.rejects(send(op.executeRoute(...await args(),{gasLimit:1_000_000n,gasPrice:cap+1n})),
+      err=>err.receipt?.status===0&&err.receipt.gasUsed<60000n)
+    assert.deepEqual(await balanceSnapshot(),beforeCap)
+    const tradeArgs=await args()
+    const receipt=await send(op.executeRoute(...tradeArgs,{gasLimit:1_000_000n}))
+    assert.equal(await u.balanceOf(ex),50_300_000n)
+    assert.equal(await tokens[1].balanceOf(ex),0n)
+    assert.equal(await tokens[2].balanceOf(ex),0n)
+    for(const h of hops)assert.equal(await tokens[h.i].allowance(ex,h.target),0n)
+    await send(hops[1].r.setBlocked(true))
+    await reject(op.executeRoute.staticCall(...await args()),'SwapFailed')
+    await rollback()
+    await send(hops[1].r.setBlocked(false))
+    await send(hops[2].r.setBlocked(true))
+    await rollback()
+    assert.equal((await verify(hops)).status,'blocked')
+    await send(hops[2].r.setBlocked(false))
+    await send(hops[2].r.setMultiplier(10020)) // gross +0.020000, below required gas reserve
+    await rollback()
+    await send(hops[2].r.setMultiplier(9990))
+    await rollback()
+    await send(hops[2].r.setMultiplier(10300))
+    const extra=await makeHop(2,3)
+    const four=[hops[0],hops[1],extra,await makeHop(3,0)]
+    const five=[hops[0],hops[1],extra,await makeHop(3,4),await makeHop(4,0)]
+    for(const path of [four,five]){
+      const result=await verify(path)
+      assert.equal(result.status,'passed',result.reason)
+    }
+    await send(e.setPaused(true))
+    await reject(op.withdraw.staticCall(usdc,1n),'OwnerOnly')
+    const prev=await u.balanceOf(owner.address)
+    await send(e.withdraw(usdc,50_300_000n))
+    assert.equal(await u.balanceOf(owner.address),prev+50_300_000n)
+    assert.equal(await u.balanceOf(ex),0n)
+    console.log('Local EVM passed: end-to-end 3, 4 and 5-hop scanner calls, fee cap, access, instruction validation, withdrawal, allowance reset and rollback.')
+    console.log('Three-hop test transaction gas',String(receipt.gasUsed),'calldata bytes',(executor.encodeFunctionData('executeRoute',tradeArgs).length-2)/2)
+  }finally{p.destroy();node.close()}
+}
+main().catch(e=>{console.error(e);process.exitCode=1})

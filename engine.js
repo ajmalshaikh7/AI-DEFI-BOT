@@ -5,7 +5,7 @@ const USDC=Object.freeze({
  146:'0x29219dd400f2bf60e5a23d13be72b486d4038894',
  59144:'0x176211869ca2b568f2a7d4ee941e073a821ee1ff',
  42220:'0xceba9300f2b948710d2653dd7b07f33a8b32118c',
- 25:'0x3d7f2c478aafdb65542bcb44bceeC05849999d2d'.toLowerCase(),
+ 25:'0x3d7f2c478aafdb65542bcb44bceec05849999d2d',
  324:'0x1d17cbcf0d6d143135ae902365d2e5e2a16538d4',
  42161:'0xaf88d065e77c8cc2239327c5edb3a432268e5831',
  8453:'0x833589fcd6edb6e08f4c7c32d4f71b54bda02913'
@@ -35,10 +35,11 @@ function venues(list){
 const address=/^0x[0-9a-f]{40}$/
 function edges(p,d,net){
  const rate=+p.priceNative,usd=+p.priceUsd,liquidityUsd=+p.liquidity?.usd
- if(!(rate>0&&usd>0&&p.liquidity?.base>0&&p.liquidity?.quote>0&&Number.isFinite(liquidityUsd)&&liquidityUsd>0))return []
+ if(![rate,usd,+p.liquidity?.base,+p.liquidity?.quote,liquidityUsd].every(v=>Number.isFinite(v)&&v>0))return []
+ if(!p.baseToken?.address||!p.quoteToken?.address||!Array.isArray(d.tokens))return []
  function token(t,price){
   const id=t.address.toLowerCase(),info=d.tokens.find(x=>x.id.toLowerCase()===id)
-  if(!address.test(id)||!Number.isInteger(info?.decimals)||info.decimals<0||info.decimals>36)return
+  if(!address.test(id)||id==="0x"+"0".repeat(40)||!Number.isInteger(info?.decimals)||info.decimals<0||info.decimals>36)return
   return {id,price,symbol:String(t.symbol).slice(0,18),dec:info.decimals,chain:net.chain,name:net.name}
  }
  const a=token(p.baseToken,usd),b=token(p.quoteToken,usd/rate)
@@ -57,7 +58,11 @@ function reconcile(edges){
   return {...e,a,b,conflict:ratio>1.1||ratio<1/1.1}
  })
 }
-function eligible(e){return !e.conflict&&e.liquidityUsd>=MIN_LIQUIDITY&&e.a.chain===e.b.chain}
+function eligible(e){return !e.conflict&&Number.isFinite(e.liquidityUsd)&&e.liquidityUsd>=MIN_LIQUIDITY&&e.a.chain===e.b.chain}
+function simulationStatus(sim,now=Date.now()){
+ if(sim?.status!=='passed')return sim?.status||'not-tested'
+ return Number.isSafeInteger(sim.expiresAt)&&sim.expiresAt>now?'passed':'expired'
+}
 function validPath(path){
  if(!Array.isArray(path)||path.length<3||path.length>5)return false
  const chain=path[0].a.chain,usdc=USDC[chain]
@@ -65,7 +70,7 @@ function validPath(path){
  const pools=new Set(),tokens=new Set([usdc])
  for(let i=0;i<path.length;i++){
   const e=path[i]
-  if(!eligible(e)||e.a.chain!==chain||pools.has(e.pool)||(i&&path[i-1].b.id!==e.a.id))return false
+  if(!eligible(e)||e.a.chain!==chain||pools.has(e.pool)||(i&&(path[i-1].b.id!==e.a.id||path[i-1].b.dec!==e.a.dec)))return false
   if(i<path.length-1&&tokens.has(e.b.id))return false
   pools.add(e.pool);tokens.add(e.b.id)
  }
@@ -105,7 +110,7 @@ function swap(e,n,config=defaults){
  const x=n*(e.feeIncluded?1:1-config.feeBps/10000)
  return floor(x*e.rate/(1+x/e.depth),e.b.dec)
 }
-function rank(paths,hold,config=defaults){
+function rank(paths,hold,config=defaults,canSimulate){
  const rows=[],lengths={};let count=0,positive=0,winning=0
  for(const path of paths){
   if(!validPath(path)||path.length>config.maxSwaps||hold&&!(hold[path[0].a.id]>=INPUT))continue
@@ -117,9 +122,21 @@ function rank(paths,hold,config=defaults){
   const net=output-INPUT-gas
   count++;if(net>0){positive++;winning++}
   lengths[path.length]=(lengths[path.length]||0)+1
-  rows.push({hops:path.length,pools:path.map(e=>e.pool),legs:path.map(e=>({pool:e.pool,dex:e.dex,dexId:e.dexId,tokenIn:e.a.id,tokenOut:e.b.id,from:e.a.symbol,to:e.b.symbol,liquidityUsd:e.liquidityUsd})),chain:a.chain,name:a.name,token:a.id,symbol:'USDC',path:['USDC',...path.map((e,i)=>i===path.length-1?'USDC':e.b.symbol)].join(' → '),dex:path.map(e=>e.dex).join(' → '),input:INPUT,output,gas,net,time:Date.now(),simulation:{status:'not-tested',reason:'Indicative screening only'}})
+  rows.push({hops:path.length,pools:path.map(e=>e.pool),legs:path.map(e=>({chain:e.a.chain,observedAt:e.observedAt,pool:e.pool,dex:e.dex,dexId:e.dexId,tokenIn:e.a.id,tokenOut:e.b.id,from:e.a.symbol,to:e.b.symbol,liquidityUsd:e.liquidityUsd})),chain:a.chain,name:a.name,token:a.id,symbol:'USDC',path:['USDC',...path.map((e,i)=>i===path.length-1?'USDC':e.b.symbol)].join(' → '),dex:path.map(e=>e.dex).join(' → '),input:INPUT,output,gas,net,time:Date.now(),simulation:{status:'not-tested',reason:'Indicative screening only'}})
  }
  rows.sort((a,b)=>b.net-a.net)
- return {rows:rows.slice(0,15),count,positive,winning,lengths}
+ // Preserve the top estimates and up to three eligible alternatives when
+ // unsupported venues or stale pools occupy the per-chain leaders.
+ const leaders=rows.slice(0,15)
+ if(canSimulate){
+  let found=0
+  for(const q of rows){
+   if(q.net<=0||found>=3)break
+   if(!canSimulate(q))continue
+   if(!leaders.includes(q))leaders.push(q)
+   found++
+  }
+ }
+ return {rows:leaders,count,positive,winning,lengths}
 }
-if(typeof module!=='undefined')module.exports={USDC,INPUT,MIN_LIQUIDITY,NET_FLOOR,defaults,settings,migrateSettings,reconcile,sizes,venues,edges,cycles,rank,address,eligible,validPath}
+if(typeof module!=='undefined')module.exports={USDC,INPUT,MIN_LIQUIDITY,NET_FLOOR,defaults,settings,migrateSettings,reconcile,sizes,venues,edges,cycles,rank,address,eligible,validPath,simulationStatus}

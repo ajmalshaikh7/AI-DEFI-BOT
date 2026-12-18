@@ -7,22 +7,22 @@
 <article>
 <section class="hero">
 <div><small>BEST SCREENING ESTIMATE</small><h2 id="best">—</h2><div id="bestRoute"></div><p id="note">Looking for round trips</p></div>
-<div><div class="line">Recent screening estimates <span id="samples"></span></div><canvas id="chart" width="900" height="180" aria-label="Best estimated net in USD per scan"></canvas><div class="line"><span id="since"></span><span id="time"></span></div></div>
+<div><div class="line">Recent screening estimates <span id="samples"></span></div><canvas id="chart" width="900" height="180" aria-label="Best estimated net in USDC per scan"></canvas><div class="line"><span id="since"></span><span id="time"></span></div></div>
 </section>
 <section class="stats">
 <div>Pools priced<b id="seen">—</b></div><div>Routes found<b id="paths">—</b></div><div>Routes screened<b id="quotes">—</b></div><div>Positive estimates<b id="positive">—</b></div><div>Wallet<b id="account">Detached</b></div>
 </section>
 <p id="depth"></p>
-<section class="compare"><div class="line"><h3>Net by route</h3><small>USDC · FIXED INPUT</small></div><p>Losses extend left of zero. Gains extend right.</p><div id="bars"></div></section>
+<section class="compare"><div class="line"><h3>Estimated net by route</h3><small>USDC · FIXED INPUT</small></div><p>Losses extend left of zero. Gains extend right.</p><div id="bars"></div></section>
 <div class="line"><h3>Competing routes</h3><button id="more">Show all</button></div>
-<p>Live pool data · Indicative screening in USDC · Exact verification shown separately</p>
-<section class="scroll"><table><thead><tr><th>Path &amp; exchanges</th><th>Input</th><th>Est. output</th><th>Gas (USDC)</th><th>Net (USDC)</th><th>Network</th><th>Simulation</th></tr></thead><tbody id="results"></tbody></table><p id="empty"></p></section>
+<p id="verified" role="status">No current simulation passes</p>
+<section class="scroll"><table><thead><tr><th>Path &amp; exchanges</th><th>Input</th><th>Est. output</th><th>Est. gas (USDC)</th><th>Est. net</th><th>Network</th><th>Simulation</th></tr></thead><tbody id="results"></tbody></table><p id="empty"></p></section>
 <section id="routeInspector"><div class="line"><h3>Selected route · liquidity pools</h3><small id="routeState">No route selected</small></div><p id="routeSummary">Select a route above to inspect its pools.</p><div id="routeHops"></div><p id="simulationReason"></p></section>
-<p>All routes return to the same native USDC contract on one chain. Market math only shortlists candidates; exact executor eth_call is the verification gate. A passing simulation is not a token safety guarantee. No transactions are broadcast.</p>
+<p>Each route starts and ends in native USDC on one chain. A passed simulation reflects one block. Tokens and prices can change. Broadcasting is disabled.</p>
 </article>
 <article hidden><h3>Markets by network</h3><p>Two largest exchange families by reported daily volume excluded per network.</p><p id="coverage"></p><section id="chains"></section><section><div class="line"><h3>Priced liquidity pools</h3><label>Network <select id="poolNetwork"></select></label></div><p id="poolCount"></p><label>Search pools<input id="poolSearch" type="search" placeholder="DEX, pair or pool address"></label><div class="scroll"><table><thead><tr><th>Pool / pair</th><th>DEX</th><th>Liquidity (USD)</th><th>Route screening</th></tr></thead><tbody id="poolRows"></tbody></table></div><div class="line"><button id="poolPrev">Previous</button><span id="poolPage"></span><button id="poolNext">Next</button></div></section></article>
 <article hidden><div class="line"><h3>Recent routes</h3><button id="download">Export CSV</button></div><p id="logInfo"></p>
-<section class="scroll"><table><thead><tr><th>Time / Network</th><th>Path &amp; exchanges</th><th>Input</th><th>Est. output</th><th>Gas</th><th>Net estimate</th><th>Simulation</th></tr></thead><tbody id="events"></tbody></table></section></article>
+<section class="scroll"><table><thead><tr><th>Time / Network</th><th>Path &amp; exchanges</th><th>Input</th><th>Est. output</th><th>Est. gas (USDC)</th><th>Est. net</th><th>At scan time</th></tr></thead><tbody id="events"></tbody></table></section></article>
 <article hidden><h3>Scanner settings</h3>
 <form id="options"><section><div class="fields">
 <label>Maximum swaps per route<input name="maxSwaps" type="number" min="3" max="5" required></label>
@@ -32,5 +32,5 @@
 <label>Recalculate every (seconds)<input name="interval" type="number" min="3" max="30" required></label>
 </div>
 <p>Shared scanner settings. Saving starts a fresh route log. Only settings and the run switch survive restarts.</p>
-<div class="actions"><button id="save">Save settings</button><button type="button" id="defaults">Load defaults</button><span role="status" id="saved"></span></div></section></form><section><h4>Starting and ending asset</h4><p>Exactly 10 native USDC, on one chain, with at least $10,000 reported liquidity per pool. Intermediate ERC-20 tokens may vary; only the entry and exit must be native USDC. Wallet connection is read-only; the executor's separate balance funds simulation.</p><h4>Verification</h4><p>The executor requires the final USDC balance to increase by estimated gas plus 0.02 USDC. Failed swaps revert all token movements but mined failures still consume gas. A reviewed deployed executor and router mappings are required to run eth_call. Simulations do not prove a token will remain safe.</p></section></article>
+<div class="actions"><button id="save">Save settings</button><button type="button" id="defaults">Load defaults</button><span role="status" id="saved"></span></div></section></form><section><h4>Starting and ending asset</h4><p>Exactly 10 native USDC, on one chain, with at least $10,000 reported liquidity per pool. Intermediate ERC-20 tokens may vary; only the entry and exit must be native USDC. Wallet connection is read-only; the executor's separate balance funds simulation.</p><h4>Verification</h4><p>The scanner requires at least 0.02 USDC after reserving fees. The executor enforces the supplied minimum profit and the owner’s gas limits. Failed swaps revert all token movements but mined failures still consume gas. A reviewed deployed executor and router mappings are required to run eth_call. Simulations do not prove a token will remain safe.</p></section></article>
 </main></body></html>

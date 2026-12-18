@@ -3,7 +3,7 @@ const set=(id,text)=>el(id).textContent=text
 const line=(parent,text)=>{const div=document.createElement('div');div.textContent=text;parent.append(div)}
 const clock=t=>new Date(t).toLocaleTimeString()
 const fmt=n=>Number(n.toPrecision(7)).toString()
-const money=n=>(n<0?'−':n>0?'+':'')+'$'+Math.abs(n).toFixed(7)
+const money=n=>(n<0?'−':n>0?'+':'')+Math.abs(n).toFixed(6)+' USDC'
 let currentLogs=[],walletLogs=[],initial=false,factory,model,appGeneration=0
 const form=el('options')
 function fill(config){
@@ -63,16 +63,16 @@ function logRows(data){
   const tr=el('events').insertRow()
   const first=tr.insertCell();first.textContent=clock(q.time);line(first,q.name)
   const p=tr.insertCell();p.textContent=q.path;line(p,q.dex)
-  for(const v of [fmt(q.input)+' '+q.symbol,fmt(q.output)+' '+q.symbol,'$'+q.gas.toFixed(7),money(q.net)])tr.insertCell().textContent=v
-  tr.cells[5].className=q.net>0?'up':'down';tr.insertCell().textContent=q.simulation?.status||'not tested'
+  for(const v of [fmt(q.input)+' '+q.symbol,fmt(q.output)+' '+q.symbol,q.gas.toFixed(6),money(q.net)])tr.insertCell().textContent=v
+  tr.cells[5].className=q.net>0?'up':'down';tr.insertCell().textContent=q.simulation?.status==='passed'?'Passed at block '+q.simulation.block:q.simulation?.status||'not tested'
  }
  el('download').disabled=!currentLogs.length
 }
 el('download').onclick=()=>{
  const field=v=>typeof v==='number'?String(v):'"'+String(v).replace(/^[\s=+@-]/,m=>"'"+m).replaceAll('"','""')+'"'
- const rows=currentLogs.map(q=>[new Date(q.time).toISOString(),q.name,q.path,q.dex,q.pools.join(' '),q.input,q.output,q.gas,q.net,q.simulation?.status||'not-tested',q.simulation?.net??'',q.simulation?.reason||''].map(field).join(','))
+ const rows=currentLogs.map(q=>[new Date(q.time).toISOString(),q.name,q.path,q.dex,q.pools.join(' '),q.input,q.output,q.gas,q.net,q.simulation?.status||'not-tested',q.simulation?.net??'',q.simulation?.reason||'',q.simulation?.block??'',q.simulation?.gas??'',q.simulation?.minProfit??'',q.simulation?.maxFeePerGasWei??''].map(field).join(','))
  const a=document.createElement('a')
- a.href=URL.createObjectURL(new Blob([['Time,Network,Path,Venues,Pools,Input,Output,GasUSDC,NetEstimateUSDC,Simulation,SimulatedNetUSDC,Reason',...rows].join('\r\n')],{type:'text/csv'}))
+ a.href=URL.createObjectURL(new Blob([['Time,Network,Path,Venues,Pools,Input,Output,GasUSDC,NetEstimateUSDC,HistoricalSimulation,SimulatedNetUSDC,Reason,Block,GasBudgetUSDC,MinGrossProfitUSDC,MaxFeePerGasWei',...rows].join('\r\n')],{type:'text/csv'}))
  a.download='areion-routes.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)
 }
 let active=false,busy=false,expanded=false,historyRows=[],session=null,version=0
@@ -106,14 +106,29 @@ async function local(data,user){
   return 'Wallet USDC: '+fmt(Number(BigInt(hex))/1e6)+' · Executor funding is separate.'
  }catch{return 'Wallet balance unavailable; route results are unchanged.'}
 }
-let selectedKey='',poolData=[],poolPage=0
+let selectedKey='',poolData=[],poolPage=0,inspected,shownRoutes=[]
+function renderVerification(){
+ const live=shownRoutes.filter(q=>simulationStatus(q.simulation)==='passed')
+ const best=live.sort((a,b)=>b.simulation.net-a.simulation.net)[0]
+ set('verified',best?live.length+' passed · best simulated net '+money(best.simulation.net):'No current passing simulations')
+ for(const cell of document.querySelectorAll('#results [data-check]')){
+  const sim=shownRoutes[Number(cell.dataset.check)]?.simulation
+  const status=simulationStatus(sim)
+  cell.textContent=status==='passed'?'Passed · '+money(sim.net):status==='expired'?'Expired':status==='blocked'?'Blocked':'Not tested'
+ }
+ if(!inspected)return
+ const sim=inspected.simulation||{},status=simulationStatus(sim)
+ set('routeState',status==='passed'?'ETH_CALL PASSED':status==='expired'?'EXPIRED':'NOT VERIFIED')
+ const detail=status==='passed'?'Block '+sim.block+' · Output '+sim.output.toFixed(6)+' USDC · Gas budget '+sim.gas.toFixed(6)+' USDC · Net '+money(sim.net)+' · Fee cap '+sim.maxFeePerGasWei+' wei/gas'
+  :status==='expired'?'Simulation expired. Wait for a fresh check.':sim.reason||'Exact simulation not completed.'
+ set('simulationReason',detail)
+}
 const routeKey=q=>q.chain+':'+q.pools.join(':')
 function inspector(q){
+ inspected=q;renderVerification()
  const root=el('routeHops');root.replaceChildren()
  if(!q){set('routeState','No route selected');set('routeSummary','Select a route above to inspect its pools.');set('simulationReason','');return}
  selectedKey=routeKey(q)
- const sim=q.simulation||{}
- set('routeState',sim.status==='passed'?(Date.now()>=sim.expiresAt?'Simulation expired':'ETH_CALL PASSED'):'NOT VERIFIED')
  set('routeSummary',q.name+' · '+q.path+' · '+q.hops+' pools · 10 native USDC input')
  for(const [i,leg] of (q.legs||[]).entries()){
   const item=document.createElement('div');item.className='hop'
@@ -125,7 +140,6 @@ function inspector(q){
   const amount=document.createElement('b');amount.textContent=leg.liquidityUsd.toLocaleString('en-US',{style:'currency',currency:'USD',maximumFractionDigits:0})
   item.append(num,content,amount);root.append(item)
  }
- set('simulationReason',sim.status==='passed'?'Block '+sim.block+' · Output '+fmt(sim.output)+' USDC · buffered gas '+fmt(sim.gas)+' USDC · net '+fmt(sim.net)+' USDC · '+sim.reason:sim.reason||'Exact simulation not completed.')
 }
 function showPools(){
  const chain=el('poolNetwork').value,query=el('poolSearch').value.toLowerCase()
@@ -189,20 +203,24 @@ function render(d){
  historyRows=historyRows.slice(-30)
  plot()
  el('results').replaceChildren()
- for(const q of d.routes.slice(0,expanded?25:6)){
+ shownRoutes=[...d.routes].sort((a,b)=>{
+  const pa=simulationStatus(a.simulation)==='passed',pb=simulationStatus(b.simulation)==='passed'
+  return pa&&pb?b.simulation.net-a.simulation.net:Number(pb)-Number(pa)
+ })
+ for(const [index,q] of shownRoutes.slice(0,expanded?25:6).entries()){
   const tr=el('results').insertRow()
   const first=tr.insertCell()
   first.textContent=q.path;line(first,q.dex)
   first.title=q.token
-  for(const v of [fmt(q.input)+' '+q.symbol,fmt(q.output)+' '+q.symbol,'$'+q.gas.toFixed(7),money(q.net),q.name])tr.insertCell().textContent=v
+  for(const v of [fmt(q.input)+' '+q.symbol,fmt(q.output)+' '+q.symbol,q.gas.toFixed(6),money(q.net),q.name])tr.insertCell().textContent=v
   tr.cells[4].className=q.net>0?'up':'down'
-  const sim=tr.insertCell();sim.textContent=q.simulation?.status==='passed'?(Date.now()>=q.simulation.expiresAt?'Expired':'Passed · '+fmt(q.simulation.net)+' USDC'):'Not verified'
+  tr.insertCell().dataset.check=String(index)
   const btn=document.createElement('button');btn.textContent='View '+q.hops+' pools';btn.className='routeButton';btn.onclick=()=>{inspector(q);el('routeInspector').scrollIntoView({block:'nearest'})};first.append(btn)
  }
  set('empty',best?'':active?'No current estimate. See Pools for data coverage.':'Start a scan to compare routes.')
  el('more').hidden=d.routes.length<=6
  set('more',expanded?'Show less':'Show all ('+d.routes.length+')')
- inspector(d.routes.find(q=>routeKey(q)===selectedKey)||best)
+ inspector(shownRoutes.find(q=>routeKey(q)===selectedKey)||shownRoutes[0])
  poolData=d.chains;const old=el('poolNetwork').value;el('poolNetwork').replaceChildren();for(const r of poolData){const opt=document.createElement('option');opt.value=r.chain;opt.textContent=r.name;el('poolNetwork').append(opt)}if(poolData.some(r=>String(r.chain)===old))el('poolNetwork').value=old;showPools()
  el('chains').replaceChildren()
  for(const name of d.networks){
@@ -236,3 +254,4 @@ document.querySelectorAll('#tabs button').forEach((b,i)=>b.onclick=()=>{
 })
 refresh()
 setInterval(()=>refresh(),5000)
+setInterval(renderVerification,1000)

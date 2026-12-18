@@ -28,3 +28,8 @@ async function test(){
  console.log('Paper routing tests passed')
 }
 test().catch(e=>{console.error(e);process.exitCode=1})
+const {reconcile}=require('./engine')
+const conflict=reconcile([edge('x','y','one',1.82),edge('y','x','two')])
+assert(conflict[0].conflict)
+assert.equal(cycles(conflict).length,0)
+assert.equal(cycles(reconcile(graph)).length,3)

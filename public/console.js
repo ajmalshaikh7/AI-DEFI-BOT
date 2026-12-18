@@ -103,7 +103,7 @@ function render(d){
  el('chains').replaceChildren()
  for(const name of d.networks){
   const r=d.chains.find(x=>x.name===name)
-  line(el('chains'),name+' · '+(r?r.tracked+' priced · '+(r.error||r.dex||'Waiting for volume data')+' · Excluded '+r.top.join(', '):'Waiting'))
+  line(el('chains'),name+' · '+(r?r.tracked+' priced · '+r.conflicts+' conflicting directions · '+(r.error||r.dex||'Waiting for volume data')+' · Excluded '+r.top.join(', '):'Waiting'))
  }
  el('events').replaceChildren()
  for(const e of [...historyRows].reverse())line(el('events'),clock(e.time)+' · '+e.paths+' paths · '+e.quotes+' sizes · '+(e.best==null?'No estimate':money(e.best)))

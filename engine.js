@@ -23,6 +23,23 @@ function edges(p,d,net){
  const base={pool:d.id,dex:d.dex_name,gas:net.gas}
  return [{...base,a,b,rate,depth:p.liquidity.base},{...base,a:b,b:a,rate:1/rate,depth:p.liquidity.quote}]
 }
+function reconcile(edges){
+ const prices=new Map()
+ for(const e of edges){
+  if(!prices.has(e.a.id))prices.set(e.a.id,[])
+  prices.get(e.a.id).push(e.a.price)
+ }
+ const marks=new Map()
+ for(const [id,p] of prices){
+  p.sort((a,b)=>a-b)
+  marks.set(id,p[Math.floor((p.length-1)/2)])
+ }
+ return edges.map(e=>{
+  const a={...e.a,price:marks.get(e.a.id)},b={...e.b,price:marks.get(e.b.id)}
+  const ratio=e.rate*b.price/a.price
+  return {...e,a,b,conflict:ratio>1.1||ratio<1/1.1}
+ })
+}
 function cycles(edges,hold){
  const by=new Map(),out=[]
  for(const e of edges){
@@ -36,7 +53,7 @@ function cycles(edges,hold){
   function walk(id,path){
    for(const e of by.get(id)||[]){
     if(--left<0||--budget<0||out.length>=1500)return
-    if(path.some(p=>p.pool===e.pool||p.a.id===id))continue
+    if(e.conflict||path.some(p=>p.pool===e.pool||p.a.id===id))continue
     if(e.b.id===start)out.push([...path,e])
     else if(path.length<4)walk(e.b.id,[...path,e])
    }
@@ -47,7 +64,7 @@ function cycles(edges,hold){
 }
 const floor=(n,d)=>Math.floor(n*10**d)/10**d
 function swap(e,n){
- const x=n*.997
+ const x=n*(e.feeIncluded?1:.997)
  return floor(x*e.rate/(1+x/e.depth),e.b.dec)
 }
 function result(path,input,output,gas,cross=false){
@@ -79,8 +96,9 @@ function rank(paths,hold){
 function matches(all,scope){
  const pairs=[]
  for(const x of all){
+  if(x.conflict)continue
   if(!x.a.coin||!x.b.coin||x.a.coin===x.b.coin||scope&&(scope.chain!==x.a.chain||!scope.balances[x.a.id]))continue
-  for(const y of all)if(x.a.chain!==y.a.chain&&x.a.coin===y.b.coin&&x.b.coin===y.a.coin)pairs.push([x,y])
+  for(const y of all)if(!y.conflict&&x.a.chain!==y.a.chain&&x.a.coin===y.b.coin&&x.b.coin===y.a.coin)pairs.push([x,y])
  }
  return pairs
 }
@@ -102,4 +120,4 @@ async function cross([x,y],size,scope,get){
  if(Date.now()-start>30000)return
  return result([x,y],input,last.amount,first.gas+last.gas+(x.gas+y.gas)*180000,true)
 }
-if(typeof module!=='undefined')module.exports={sizes,venues,edges,cycles,rank,matches,cross,address}
+if(typeof module!=='undefined')module.exports={reconcile,sizes,venues,edges,cycles,rank,matches,cross,address}

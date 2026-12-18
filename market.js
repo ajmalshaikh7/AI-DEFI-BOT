@@ -1,4 +1,4 @@
-const {sizes,venues,edges,cycles,rank,matches,cross}=require('./engine')
+const {reconcile,sizes,venues,edges,cycles,rank,matches,cross}=require('./engine')
 const networks=require('./seed.json')
 async function scan(signal){
  const cache=new Map(),rows=new Map()
@@ -14,6 +14,27 @@ async function scan(signal){
   const data=fn(await get(url))
   cache.set(url,{data,until:Date.now()+ttl})
   return data
+ }
+ async function syncRates(edges,rpc){
+  // SyncSwap getAmountOut(address,uint256,address) for one indicative input per direction.
+  const checked=[]
+  for(let i=0;i<edges.length;i+=10){
+   const batch=edges.slice(i,i+10)
+   const units=batch.map(e=>BigInt(Math.max(1,Math.floor(10**e.a.dec/e.a.price))))
+   const requests=batch.map((e,j)=>{
+    const data='0xff9c8ac6'+e.a.id.slice(2).padStart(64,'0')+units[j].toString(16).padStart(64,'0')+'0'.repeat(64)
+    return {jsonrpc:'2.0',id:j+1,method:'eth_call',params:[{to:e.pool,data},'latest']}
+   })
+   const answers=await get(rpc,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(requests)})
+   if(!Array.isArray(answers))throw Error('No SyncSwap RPC batch')
+   for(const [j,e] of batch.entries()){
+    const hex=answers.find(v=>v.id===j+1)?.result
+    if(!/^0x[0-9a-f]{64}$/i.test(hex))continue
+    const rate=Number(BigInt(hex))/10**e.b.dec/(Number(units[j])/10**e.a.dec)
+    if(rate>0)checked.push({...e,rate,feeIncluded:true})
+   }
+  }
+  return checked
  }
  async function read([name,chain,slug,platform,rpc],round){
   const root='https://api.dexpaprika.com/networks/'+slug
@@ -52,6 +73,11 @@ async function scan(signal){
     const p=pairs.pairs?.find(p=>p.chainId===slug&&p.pairAddress.toLowerCase()===d.id.toLowerCase())
     if(p)row.edges.push(...edges(p,d,{chain,name,platform,coins,gas:row.gas}))
    }
+   if(dex.dex_id.startsWith('syncswap')){
+    const pending=row.edges
+    row.edges=[]
+    row.edges=await syncRates(pending,rpc)
+   }
    if(!row.edges.length)row.error='No pair prices for this batch'
    row.dex=dex.dex_name
    row.other=others.map(d=>d.dex_id)
@@ -75,10 +101,10 @@ async function scan(signal){
   const chains=[],all=[],routes=[]
   let paths=0,quotes=0,positive=0
   for(const r of rows.values()){
-   const usable=r.edges.filter(e=>Date.now()-e.time<150000)
+   const usable=reconcile(r.edges.filter(e=>Date.now()-e.time<150000))
    const tokens=[...new Map(usable.map(e=>[e.a.id,{id:e.a.id,symbol:e.a.symbol,dec:e.a.dec}])).values()]
-   const tracked=usable.length/2
-   chains.push({name:r.name,chain:r.chain,top:r.top,tracked,tokens,graph:r.gas>0&&Date.now()-r.time<=120000?usable:[],error:r.error,dex:r.dex,age:r.time})
+   const tracked=new Set(usable.map(e=>e.pool)).size
+   chains.push({name:r.name,chain:r.chain,top:r.top,tracked,conflicts:usable.filter(e=>e.conflict).length,tokens,graph:r.gas>0&&Date.now()-r.time<=120000?usable:[],error:r.error,dex:r.dex,age:r.time})
    if(!(r.gas>0)||Date.now()-r.time>120000)continue
    all.push(...usable)
    if(scope&&scope.chain!==r.chain)continue

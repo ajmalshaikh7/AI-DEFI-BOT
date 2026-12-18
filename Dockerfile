@@ -1,7 +1,7 @@
 FROM node:22-alpine
 WORKDIR /app
 RUN mkdir /data && chown node:node /data
-COPY server.cjs engine.js market.js seed.json probe.json ./
+COPY server.cjs engine.js market.js seed.json ./
 COPY public ./public
 ENV CONTAINER=1 DATA_DIR=/data
 USER node

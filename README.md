@@ -1,19 +1,13 @@
-# areiōn · The Immortal Stride
+# areiōn
 
-BNB Smart Chain paper scanner. Start with Node 22 using `node server.cjs` and open http://127.0.0.1:8794. Run `node test.cjs` for offline checks. Only the on/off switch and fixed factory offsets survive restart. Market data, quotes, signals and session counters stay in memory. The console retains up to 12 recent activity entries and 30 chart points for one minute. Risk reports and rejection reasons expire after ten minutes or sooner. The console starts paused on a clean installation.
+Read-only, cross-chain paper scanner. Requires Node 22. Run `node test.cjs` then `node server.cjs` and open http://127.0.0.1:8794. Press Start scan. Docker Compose binds to loopback. Put authenticated HTTPS in front of it and configure PUBLIC_ORIGIN for remote controls. Connecting a browser wallet only displays the selected account locally.
 
-The discovery target is 100 screened smaller pools. PancakeSwap USDT endpoints, diagnostic funding pools and rejected candidates do not count. A separate figure reports how many smaller pools participate in priced cycles. Coverage depends on live markets. See [the external review brief](ARCHITECTURE-PROMPT.md).
+## Method
+- Rotate three networks per pass across the nine in seed.json. DexPaprika supplies up to 100 leads per network with positive liquidity up to $2,000. The discovery volume floor is $100 because sources can disagree. DEX Screener must report at least $1,000 daily volume, liquidity up to $2,000, base market cap up to $1M and a daily change within ±5%. No pool age check.
+- Skip leading venues by normalized name against the two largest families by reported 24-hour volume in the DefiLlama network feed. Naming differences can cause misses. Reject unknown or flagged GoPlus checks. Screening does not certify safety.
+- Compare base-token contract addresses linked by CoinGecko ID. Request four sequential LI.FI estimates for USDT to token, cross-chain transfer, sale and USDT return, rotating 20 sizes. Each step uses the prior minimum output. Deduct quoted gas assuming USDT parity. Discard incomplete estimates and requests taking over 30 seconds. LI.FI chooses its own venues and can use intermediate assets. A discovery pool is only a lead.
+- Estimates are indicative. No chain execution, three-block verification, independent RPC simulation or signing. Bridge delays, price moves, approvals, unquoted costs and failed legs can invalidate the estimate.
+- Store only the run switch in the existing data volume. Keep scan rows for up to two minutes, rankings for 30 minutes and contract mappings for one hour in memory. Session counts reset on stop. No trade archive.
 
-The optional wallet connection reads a browser balance only. There is no signing, approval, deployed executor or real trading. Never enter a private key.
-
-## Operations
-
-Keep port 8794 on loopback. Use authenticated TLS reverse proxy access with PUBLIC_ORIGIN set to the exact HTTPS origin and the upstream Host set to 127.0.0.1:8794. Keep Jenkins on loopback. The Jenkinsfile tests trusted main and publishes a revision marker. An independent host timer verifies main and a successful build before updating the service. Polling provides fallback if push delivery is unavailable. The host retains its own Dockerfile and Compose configuration. Update those explicitly after review. Restrict main writes to trusted maintainers.
-
-## V2 experiment
-
-PancakeSwap USDT endpoints and ten smaller V2 factories on BSC. Canonical WBNB is allowed in transit. A second visit to WBNB is allowed via different pools. Every cycle must include a smaller DEX and a screened non-WBNB, non-USDT asset. No pool repeats. No live transactions.
-
-New heads trigger pinned Multicall reads. Busy scans retain only the newest pending head. Missed heights, errors and time since notification are displayed. GeckoTerminal supplies additional venue leads. Only known factory and fee models can be quoted. Discovery, market ranks and risk data are refreshed separately from quote arithmetic. Only a qualifying best candidate proceeds to independent RPC and swap simulation. The block hash is checked again after simulation. Session signal IDs deduplicate repeats in the same direction within two heights. Sampling and deduplication do not establish actual fills.
-
-Per route the gas model allows 3.2M units within a 4M simulation call. Per size the search stops after 30,000 edge checks. Conservative local V3 pricing queues crossings for QuoterV2 with up to eight requests per pass and two passes per scan. Missed crossings, blocked RPCs and work limits can omit opportunities. No promise of exhaustive or profitable routing.
+## Release
+GitHub Actions checks JS, tests and Docker build. The EC2 systemd timer checks for a successful push run of check.yml on the current main commit before pulling application files. The host owns Docker packaging and proxy configuration. Update these separately for infrastructure changes. No SSH key is stored in Actions.

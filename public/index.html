@@ -1,33 +1,15 @@
 <!doctype html>
-<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>areiōn · BNB Chain intelligence</title><link rel="stylesheet" href="/style.css">
-<header><div class="wrap top"><strong class="logo"><svg width="64" height="44" viewBox="0 0 86 52" aria-hidden="true" fill="currentColor"><path d="M0 42 30 24 53 21 76 3 67 20 44 32 29 31Z"/><path d="M4 24 43 14 64 7 48 18Z M36 50 51 33 69 24 85 32 66 30Z M70 20 79 7 85 18 78 16Z"/></svg><span>areiōn<small>The Immortal Stride</small></span></strong>
-<nav><button data-tab="monitor" class="selected">Monitor</button><button data-tab="pools">Pools</button><button data-tab="activity">Activity</button><button data-tab="settings">Settings</button><button data-tab="about">About</button></nav>
-<button id="attach">Connect wallet</button></div></header>
-<main class="wrap"><div class="row intro"><div><small>V2 &nbsp; / &nbsp; BNB SMART CHAIN &nbsp; / &nbsp; PAPER MODE</small><h1 id="title">Intelligence</h1></div>
-<div class="row controls"><span role="status" id="status">Connecting</span><button id="toggle" class="primary" disabled>Start scanner</button></div></div>
-<div id="alert" role="alert"></div>
-<section id="monitor">
-<div class="hero"><div><small>BEST ESTIMATED NET · USDT CYCLE</small><div class="large"><b id="net">—</b> <span>USDT</span></div><div id="message">Reading scanner state…</div><div id="block"></div></div>
-<div class="graph"><div class="row"><small>Best quotes · last minute</small><small id="samples"></small></div><svg id="chart" viewBox="0 0 440 106" preserveAspectRatio="none" role="img" aria-label="Best net quote history"></svg><div class="row"><small id="first"></small><small id="last"></small></div></div></div>
-<div class="stats"><div>Smaller DEX pools<b id="eligible">—</b></div><div>Size quotes · this session<b id="quotes">—</b></div><div>Gas price<b id="gas">—</b></div><div>Wallet balance<b id="balance">Detached</b></div></div>
-<h2>Market coverage</h2>
-<div class="panel" id="coverage"></div>
-<p id="wideNote"></p>
-<details open><summary>WBNB routes on smaller exchanges</summary><p>Canonical WBNB may connect swaps. The other asset must clear every check. A missing report pauses eligibility.</p><div id="bridges" class="panel"></div></details>
-<details><summary>Pool eligibility breakdown</summary><p>Live pools and up to 4,096 recent pair checks appear once by first failing check. Rejections expire after ten minutes. Only eligible smaller pools count toward 100. Reported market cap, age and daily price movement are screening signals. Safety and future stability are unknown.</p><div id="audit" class="panel"></div></details>
-<div class="row"><h2>Ranked routes</h2><button id="all">Show all</button></div>
-<div class="scroll"><table><thead><tr><th>Path &amp; exchanges</th><th>Input</th><th>Output</th><th>Gas budget</th><th>Net · USDT</th><th>Price check</th></tr></thead><tbody id="routes"></tbody></table></div>
-<p>Paper estimates include pool fees, price impact, BNB gas converted to USDT and a 0.1% buffer. Only the last simulation shown has a full swap check. Paper estimates are not earnings. Select a route for its calculation.</p>
-<div class="row"><h2>Latest activity</h2><button id="logs">View log →</button></div><div id="latest"></div>
-</section>
-<section id="pools" hidden><div class="row"><h2>Market coverage</h2><input type="search" id="search" placeholder="Find token or exchange" aria-label="Find pool"></div>
-<div class="scroll"><table><thead><tr><th>Pair</th><th>Exchange</th><th>Liquidity</th><th>24h volume</th><th>Route use</th><th>Fee</th><th>Cross-DEX pair</th></tr></thead><tbody id="markets"></tbody></table></div><p>BNB Chain eligible pools only · DEX Screener metadata rotates in batches. Quotes require a supported fee model. Metadata older than ten minutes fails eligibility.</p></section>
-<section id="activity" hidden><div class="row"><h2>Live activity</h2><button id="export">Export CSV</button></div><p>Live view · up to 12 events from the last minute · local time · observations only</p><div id="history"></div></section>
-<section id="settings" hidden><h2>Wallet access</h2><div class="panel"><div id="account">No wallet connected</div><p>Connect an injected browser wallet on BNB Smart Chain (56) to read its native BNB balance. Your address stays in your browser. No keys, signatures, approvals or transactions.</p><button id="detach">Disconnect locally</button></div>
-<h2>Scanner parameters</h2><div class="panel" id="rules"></div>
-<h2>Execution</h2><p>Paper monitoring only. The cloud service holds no signer. Stopping the scanner cancels new evaluations. It cannot revoke an existing on-chain session.</p></section>
-<section id="about" hidden><div class="hero"><div><small>AREIŌN</small><h2>Arion — the horse no one could catch. Now it’s your capital doing the catching.</h2></div><div>Born of sea and earth, the black-maned horse carried Adrastus to safety. His stride inspired our search for fleeting gaps between markets.</div></div><p>areiōn follows USDT cycles on BNB Smart Chain in paper mode. All results are simulated.</p></section>
-<footer>areiōn &nbsp; / &nbsp; BNB Chain RPC · PublicNode · DEX Screener · GoPlus</footer>
-</main><dialog><div class="row"><h2>Quote breakdown</h2><button id="close">Close</button></div><div id="detail"></div></dialog>
-<script src="/console.js"></script></html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>areiōn</title><link rel="stylesheet" href="/style.css"><script src="/console.js" defer></script></head>
+<body><main>
+<header><h1><svg viewBox="0 0 54 36" aria-hidden="true"><defs><linearGradient id="ink"><stop stop-color="#38ecff"/><stop offset=".56" stop-color="#ab73ff"/><stop offset="1" stop-color="#ff57ba"/></linearGradient></defs><path fill="url(#ink)" d="M0 31 29 5 53 1 42 12 31 13 17 26ZM15 35 34 16 43 15 35 34 32 23Z"/></svg>areiōn</h1><button id="wallet">Connect wallet</button></header>
+<section class="hero"><div><strong>Paper mode</strong><h2 id="phase" aria-live="polite">Connecting</h2><p id="note">No money will move.</p></div><button id="toggle" disabled>Start scan</button></section>
+<div class="stats">
+<section>Pools checked<b id="seen">—</b></section>
+<section>Pools that passed<b><span id="eligible">—</span><small> / 100</small></b></section>
+<section>Trips priced<b id="quotes">—</b></section>
+<section>Positive estimates<b id="positive">—</b></section>
+</div>
+<section><h3>Cross-chain trips</h3><p id="trip">Waiting for prices.</p><p id="detail"></p></section>
+<section><div class="line"><h3>Networks</h3><small id="time"></small></div><div id="chains"></div></section>
+<section><details><summary>Scan rules</summary><p>We skip each network’s two leading exchanges by reported daily volume. We check tokens for risk flags. These checks cannot guarantee safety.</p><p>Market cap up to $1 million · Liquidity up to $2,000 · Daily volume at least $1,000 · Daily change within ±5% · Any pool age</p><p id="sizes"></p><p>Trips buy a token, bridge it, sell it and bring USDT back. Estimates use minimum quoted amounts and gas, assuming 1 USDT = $1. Providers may use other pools. The four steps can’t be guaranteed together.</p></details></section>
+</main></body></html>

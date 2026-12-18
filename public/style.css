@@ -1,6 +1,6 @@
 *{box-sizing:border-box}
-:root{color-scheme:dark;background:#0c1116;color:#f2f6f7;font:14px/1.5 system-ui,sans-serif;--mint:#68e2c2;--border:#263236}
-header{background:#11181d;border-bottom:1px solid var(--border)}
+:root{color-scheme:dark;background:#0e1511;color:#f2f6f7;font:14px/1.5 system-ui,sans-serif;--mint:#c1dd93;--border:#324337}
+header{background:#121c16;border-bottom:1px solid var(--border)}
 nav,main{width:min(1160px,93%);margin:auto}
 nav,.line,#tabs,nav b{display:flex;align-items:center;gap:16px}
 nav{padding:15px 0;gap:36px}nav b{font-size:25px;font-style:italic;letter-spacing:-1.4px;gap:6px}svg{width:35px}
@@ -12,9 +12,9 @@ button:hover{filter:brightness(1.25)}button:disabled{opacity:.6}
 main{padding:34px 0 64px}.line{justify-content:space-between}
 small,#phase,.up{color:var(--mint)}small{font-size:11px;letter-spacing:1.2px;font-weight:700}
 h1,h2,h3,h4,p{margin:0}h1{letter-spacing:-1px;font-size:30px}h3{font-size:18px}
-p,td div,.stats{color:#9aaeb6;font-size:13px}p{margin-top:6px}h4{margin-top:18px}
-section{background:#131c22;border:1px solid var(--border);border-radius:16px;padding:22px;margin:16px 0}
-.hero{display:grid;grid-template-columns:1fr 1.2fr;gap:36px;padding:27px;background:linear-gradient(115deg,#13272c,#153b39 65%,#155749);border-color:#2d5b56;align-items:center}
+p,td div,.stats{color:#a9b9ac;font-size:13px}p{margin-top:6px}h4{margin-top:18px}
+section{background:#17221c;border:1px solid var(--border);border-radius:16px;padding:22px;margin:16px 0}
+.hero{display:grid;grid-template-columns:1fr 1.2fr;gap:36px;padding:27px;background:linear-gradient(115deg,#192c21,#233e2c 65%,#35543a);border-color:#2d5b56;align-items:center}
 .hero .line,.hero p{font-size:12px;color:#c0ded9}
 h2{font:650 clamp(26px,4vw,44px)/1.45 system-ui;letter-spacing:-1px;font-variant-numeric:tabular-nums}
 canvas{display:block;width:100%;height:96px}
@@ -22,7 +22,25 @@ canvas{display:block;width:100%;height:96px}
 .stats b{display:block;color:#f3f7fb;font-size:19px;margin-top:4px}
 .scroll{padding:0;overflow:auto}table{border-collapse:collapse;width:100%;white-space:nowrap;font-variant-numeric:tabular-nums}
 th,td{text-align:right;padding:15px 18px;border-bottom:1px solid var(--border)}
-th:first-child,td:first-child{text-align:left}th{font-size:12px;color:#acc3c9;background:#19242a}td div{font-size:12px}
+th:first-child,td:first-child{text-align:left}th{font-size:12px;color:#acc3c9;background:#203126}td div{font-size:12px}
 .down,#notice{color:#ff9997}#empty:not(:empty){padding:20px}
 #chains div,#events div{padding:12px 0;border-bottom:1px solid var(--border)}
 @media(max-width:780px){nav{flex-wrap:wrap;gap:10px}#tabs{order:3;width:100%;overflow:auto}#tabs button{padding:9px}main{padding-top:18px}.stats{grid-template-columns:1fr 1fr}.hero{grid-template-columns:minmax(0,1fr);gap:14px;padding:18px}h1{font-size:23px}.line{gap:8px;flex-wrap:wrap}#toggle{padding:9px}section{padding:15px}}
+nav b svg{width:48px;color:#bfda94}
+#tabs [aria-current],#wallet{background:#293e2c;border-color:#476146}
+#toggle,#save{background:#c9e39e;color:#132219}
+#bars{margin-top:16px}
+.bar{display:grid;grid-template-columns:minmax(120px,32%) 1fr 120px;align-items:center;gap:16px;min-height:35px}
+.bar>span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:13px}
+.bar b{text-align:right;font-variant-numeric:tabular-nums;font-weight:550}
+.track{background:linear-gradient(90deg,transparent 49.7%,#93a28e 49.7% 50.3%,transparent 50.3%);height:32px;display:block;position:relative}
+.track canvas{height:32px}
+.fields{display:grid;grid-template-columns:repeat(3,1fr);gap:24px;margin-bottom:22px}
+label{display:grid;gap:8px;color:#cad8c6}
+input{border:1px solid #485d4d;background:#101912;border-radius:8px;color:#eff8e7;font:inherit;padding:12px;min-width:0;width:100%;accent-color:#c1dd93}
+.check,.actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.check input{width:18px;height:18px}
+.actions{margin-top:18px}
+#saved{color:var(--mint)}
+#events td:nth-child(2){text-align:left}
+@media(max-width:780px){.fields{grid-template-columns:1fr}.bar{grid-template-columns:1fr 98px;gap:0 10px;margin-top:10px}.bar>span{grid-column:1/-1}.bar b{font-size:12px}.compare{padding:14px}#tabs{gap:0}#tabs button{font-size:12px;padding:8px 6px}}

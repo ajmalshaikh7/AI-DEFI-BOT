@@ -1,5 +1,15 @@
-const sizes=[.004,.01,.05,.1,.2,.3,.333,.4,.5,.6,.7,.8,.9,1,2,3,4,5,6,7,8,9,10]
-const family=id=>id.toLowerCase().replace(/_(v\d.*|dlmm|lb|slipstream|exchange)$/,'')
+const sizes=[.01,.1,.333,1,3,5,8,10]
+const defaults={maxSwaps:12,maxUsd:10,feeBps:30,gasPerSwap:120000,interval:8,crossChain:true}
+function settings(x){
+ if(!x||typeof x!=='object'||Array.isArray(x)||Object.keys(x).some(k=>!(Object.hasOwn(defaults,k))))throw Error('Unexpected settings')
+ const v={...defaults,...x}
+ for(const [k,min,max] of [['maxSwaps',2,20],['maxUsd',0,10000],['feeBps',0,1000],['gasPerSwap',10000,2000000],['interval',3,30]]){
+  if(!Number.isFinite(v[k])||v[k]<min||v[k]>max||(k==='maxUsd'?v[k]===0:!Number.isInteger(v[k])))throw Error('Invalid '+k)
+ }
+ if(typeof v.crossChain!=='boolean')throw Error('Invalid bridge setting')
+ return v
+}
+const family=id=>id.toLowerCase().replace(/_(v\d.*|dlmm|lb|slipstream.*|exchange|stableswap|tricrypto)$/,'')
 function venues(list){
  const totals=new Map()
  for(const d of list){
@@ -40,65 +50,110 @@ function reconcile(edges){
   return {...e,a,b,conflict:ratio>1.1||ratio<1/1.1}
  })
 }
-function cycles(edges,hold){
- const by=new Map(),out=[]
+// Check closing edges at every depth. Rotate adjacency order to explore beyond a fixed prefix.
+function cycles(edges,hold,round=0,config=defaults){
+ const by=new Map(),to=new Map(),out=[]
  for(const e of edges){
+  if(e.conflict)continue
   if(!by.has(e.a.id))by.set(e.a.id,[])
   by.get(e.a.id).push(e)
+  if(!to.has(e.b.id))to.set(e.b.id,new Map())
+  const ends=to.get(e.b.id)
+  if(!ends.has(e.a.id))ends.set(e.a.id,[])
+  ends.get(e.a.id).push(e)
  }
- let budget=30000
- const starts=[...by.keys()].filter(id=>!hold||hold[id]>0)
- for(const start of starts){
-  let left=Math.max(50,Math.floor(budget/starts.length))
-  function walk(id,path){
-   for(const e of by.get(id)||[]){
-    if(--left<0||--budget<0||out.length>=1500)return
-    if(e.conflict||path.some(p=>p.pool===e.pool||p.a.id===id))continue
-    if(e.b.id===start)out.push([...path,e])
-    else if(path.length<4)walk(e.b.id,[...path,e])
+ const starts=[...by.keys()].filter(id=>to.has(id)&&(!hold||hold[id]>0))
+ const cap=4000
+ let budget=120000
+ for(let i=0;i<starts.length&&out.length<cap&&budget>0;i++){
+  const start=starts[(i+round)%starts.length],ends=to.get(start)
+  const path=[],used=new Set(),visited=new Set([start])
+  let left=Math.max(80,Math.ceil(budget/(starts.length-i)))
+  const stop=Math.min(cap,out.length+Math.max(24,Math.ceil((cap-out.length)/(starts.length-i))))
+  function walk(id){
+   if(path.length)for(const close of ends.get(id)||[]){
+    if(out.length>=stop)return
+    if(!used.has(close.pool))out.push([...path,close])
+   }
+   if(path.length>=config.maxSwaps-1)return
+   const next=by.get(id)||[]
+   for(let j=0;j<next.length;j++){
+    if(out.length>=stop||--left<0||--budget<0)return
+    const e=next[(j+round+path.length)%next.length]
+    if(visited.has(e.b.id)||used.has(e.pool))continue
+    visited.add(e.b.id);used.add(e.pool);path.push(e)
+    walk(e.b.id)
+    path.pop();used.delete(e.pool);visited.delete(e.b.id)
    }
   }
-  walk(start,[])
+  walk(start)
  }
  return out
 }
 const floor=(n,d)=>Math.floor(n*10**d)/10**d
-function swap(e,n){
- const x=n*(e.feeIncluded?1:.997)
+function swap(e,n,config=defaults){
+ const x=n*(e.feeIncluded?1:1-config.feeBps/10000)
  return floor(x*e.rate/(1+x/e.depth),e.b.dec)
 }
 function result(path,input,output,gas,cross=false){
  const a=path[0].a
  if(!(input>0&&output>0&&gas>0&&Number.isFinite(gas+input+output+a.price)))return
  const net=(output-input)*a.price-gas
- return {chain:a.chain,name:cross?a.name+' ↔ '+path[1].a.name:a.name,token:a.id,symbol:a.symbol,path:[a.symbol,...path.map(e=>e.b.symbol)].join(' → '),dex:path.map(e=>e.dex).join(' → '),input,output,gas,net,usd:input*a.price,cross,time:Date.now()}
+ return {hops:path.length,pools:path.map(e=>e.pool),chain:a.chain,name:cross?a.name+' ↔ '+path[1].a.name:a.name,token:a.id,symbol:a.symbol,path:[a.symbol,...path.map(e=>e.b.symbol)].join(' → '),dex:path.map(e=>e.dex).join(' → '),input,output,gas,net,usd:input*a.price,cross,time:Date.now()}
 }
-function rank(paths,hold){
- const rows=[]
- let count=0,positive=0
+// Composing the modeled legs gives A*x/(1+B*x). Probe near its peak and at both boundaries.
+function amounts(path,hold,config=defaults){
+ const a=path[0].a
+ const limit=Math.min(config.maxUsd/a.price,hold?hold[a.id]||0:Infinity)
+ let A=1,B=0,unit=10**(-a.dec)
+ for(const e of path){
+  const fee=e.feeIncluded?1:1-config.feeBps/10000
+  B+=A*fee/e.depth
+  A*=fee*e.rate
+  unit=Math.max(unit,10**(-e.b.dec)/A)
+ }
+ const peak=A>1&&B>0?Math.min(limit,(Math.sqrt(A)-1)/B):0
+ const inputs=[limit,unit,unit*2,limit/10000,limit/1000,peak,peak*.95,peak*1.05,...sizes.map(n=>n/a.price)]
+ return new Set(inputs.filter(n=>n>0&&n<=limit).map(n=>floor(n,a.dec)))
+}
+function rank(paths,hold,config=defaults){
+ const rows=[],lengths={}
+ let count=0,positive=0,winning=0
  for(const path of paths){
   const a=path[0].a
-  const gas=path[0].gas*(60000+120000*path.length)
-  let best
-  for(const size of sizes){
-   const input=floor(size/a.price,a.dec)
+  const gas=path[0].gas*(60000+config.gasPerSwap*path.length)
+  if(!(gas>0&&Number.isFinite(gas)))continue
+  let best=-Infinity,amount=0,out=0
+  for(const input of amounts(path,hold,config)){
    if(!input||hold&&!(hold[a.id]>=input))continue
-   const q=result(path,input,path.reduce((n,e)=>swap(e,n),input),gas)
-   if(!q)continue
+   let output=input
+   for(const e of path){output=swap(e,output,config);if(!output)break}
+   if(!(output>0&&Number.isFinite(output)))continue
+   const net=(output-input)*a.price-gas
    count++
-   if(q.net>0)positive++
-   if(!best||q.net>best.net)best=q
+   if(net>0)positive++
+   if(net>best){best=net;amount=input;out=output}
   }
-  if(best)rows.push(best)
+  if(!amount)continue
+  lengths[path.length]=(lengths[path.length]||0)+1
+  if(best>0)winning++
+  if(rows.length===15&&best<=rows[14].net)continue
+  const q=result(path,amount,out,gas)
+  if(q){rows.push(q);rows.sort((a,b)=>b.net-a.net);if(rows.length>15)rows.pop()}
  }
- return {rows:rows.sort((a,b)=>b.net-a.net).slice(0,15),count,positive}
+ return {rows,count,positive,winning,lengths}
 }
 function matches(all,scope){
- const pairs=[]
+ const pairs=[],by=new Map()
+ for(const e of all){
+  if(e.conflict||!e.a.coin||!e.b.coin||e.a.coin===e.b.coin)continue
+  const k=e.b.coin+':'+e.a.coin
+  if(!by.has(k))by.set(k,[])
+  by.get(k).push(e)
+ }
  for(const x of all){
-  if(x.conflict)continue
-  if(!x.a.coin||!x.b.coin||x.a.coin===x.b.coin||scope&&(scope.chain!==x.a.chain||!scope.balances[x.a.id]))continue
-  for(const y of all)if(!y.conflict&&x.a.chain!==y.a.chain&&x.a.coin===y.b.coin&&x.b.coin===y.a.coin)pairs.push([x,y])
+  if(x.conflict||scope&&(scope.chain!==x.a.chain||!scope.balances[x.a.id]))continue
+  for(const y of by.get(x.a.coin+':'+x.b.coin)||[])if(x.a.chain!==y.a.chain)pairs.push([x,y])
  }
  return pairs
 }
@@ -112,12 +167,12 @@ async function bridge(x,y,amount,get){
  if(!Number.isFinite(gas))throw Error('Missing bridge gas')
  return {amount:Number(e.toAmountMin)/10**y.dec,gas}
 }
-async function cross([x,y],size,scope,get){
+async function cross([x,y],size,scope,get,config=defaults){
  const start=Date.now(),input=floor(size/x.a.price,x.a.dec)
  if(!input||scope&&!(scope.balances[x.a.id]>=input))return
- const first=await bridge(x.b,y.a,swap(x,input),get)
- const last=await bridge(y.b,x.a,swap(y,first.amount),get)
+ const first=await bridge(x.b,y.a,swap(x,input,config),get)
+ const last=await bridge(y.b,x.a,swap(y,first.amount,config),get)
  if(Date.now()-start>30000)return
- return result([x,y],input,last.amount,first.gas+last.gas+(x.gas+y.gas)*180000,true)
+ return result([x,y],input,last.amount,first.gas+last.gas+(x.gas+y.gas)*(60000+config.gasPerSwap),true)
 }
-if(typeof module!=='undefined')module.exports={reconcile,sizes,venues,edges,cycles,rank,matches,cross,address}
+if(typeof module!=='undefined')module.exports={amounts,defaults,settings,reconcile,sizes,venues,edges,cycles,rank,matches,cross,address}

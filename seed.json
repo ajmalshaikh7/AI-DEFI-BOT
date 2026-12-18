@@ -61,5 +61,19 @@
   "zksync",
   "zksync",
   "https://mainnet.era.zksync.io"
+ ],
+ [
+  "Arbitrum",
+  42161,
+  "arbitrum",
+  "arbitrum-one",
+  "https://arb1.arbitrum.io/rpc"
+ ],
+ [
+  "Base",
+  8453,
+  "base",
+  "base",
+  "https://mainnet.base.org"
  ]
 ]

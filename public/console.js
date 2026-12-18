@@ -4,9 +4,80 @@ const line=(parent,text)=>{const div=document.createElement('div');div.textConte
 const clock=t=>new Date(t).toLocaleTimeString()
 const fmt=n=>Number(n.toPrecision(7)).toString()
 const money=n=>(n<0?'−':n>0?'+':'')+'$'+Math.abs(n).toFixed(7)
+let currentLogs=[],walletLogs=[],initial=false,factory,model,appGeneration=0
+const form=el('options')
+function fill(config){
+ for(const [k,v] of Object.entries(config)){
+  const f=form.elements.namedItem(k)
+  if(f.type==='checkbox')f.checked=v
+  else f.value=v
+ }
+}
+el('defaults').onclick=()=>{fill(factory);set('saved','Save to apply defaults.')}
+form.oninput=()=>set('saved','Unsaved changes')
+form.onsubmit=async ev=>{
+ ev.preventDefault()
+ const data={}
+ for(const k of Object.keys(factory)){
+  const f=form.elements.namedItem(k)
+  data[k]=f.type==='checkbox'?f.checked:f.valueAsNumber
+ }
+ el('save').disabled=true
+ try{
+  settings(data)
+  const r=await fetch('/api/settings',{method:'POST',headers:{'content-type':'application/json','x-relay':'console'},body:JSON.stringify(data)})
+  if(!r.ok)throw Error()
+  appGeneration++;historyRows=[];walletLogs=[]
+  set('saved','Saved · applies on the next scan')
+  refresh()
+ }catch{set('saved','Could not save. Check the values and connection.')}
+ finally{el('save').disabled=false}
+}
+function comparison(rows){
+ const root=el('bars')
+ root.replaceChildren()
+ if(!rows.length){line(root,'Waiting for route estimates.');return}
+ const top=rows.slice(0,6),max=Math.max(...top.map(q=>Math.abs(q.net)))||1
+ for(const [i,q] of top.entries()){
+  const bar=document.createElement('div'),name=document.createElement('span'),track=document.createElement('div'),c=document.createElement('canvas'),value=document.createElement('b')
+  bar.className='bar';track.className='track'
+  name.textContent=(i+1)+' · '+q.name+' · '+q.path
+  name.title=q.path+' · '+q.dex
+  c.width=900;c.height=64
+  const ctx=c.getContext('2d')
+  ctx.fillStyle=q.net>0?'#bfda94':'#df9582'
+  ctx.fillRect(450,19,Math.sign(q.net)*Math.max(2,444*Math.abs(q.net)/max),26)
+  value.className=q.net>0?'up':'down';value.textContent=money(q.net)
+  track.append(c);bar.append(name,track,value);root.append(bar)
+ }
+}
+function logRows(data){
+ if(session&&data.updated&&walletLogs[0]?.stamp!==data.updated){
+  walletLogs.unshift(...data.routes.slice(0,5).map(q=>({...q,stamp:data.updated})))
+  walletLogs=walletLogs.slice(0,150)
+ }
+ currentLogs=session?walletLogs:data.logs||[]
+ set('logInfo',currentLogs.length+' of 150 recent estimates · Top five each scan · '+(session?'Wallet view in this tab':'Shared paper scan'))
+ el('events').replaceChildren()
+ for(const q of currentLogs){
+  const tr=el('events').insertRow()
+  const first=tr.insertCell();first.textContent=clock(q.time);line(first,q.name)
+  const p=tr.insertCell();p.textContent=q.path;line(p,q.dex)
+  for(const v of [fmt(q.input)+' '+q.symbol,fmt(q.output)+' '+q.symbol,'$'+q.gas.toFixed(7),money(q.net)])tr.insertCell().textContent=v
+  tr.cells[5].className=q.net>0?'up':'down'
+ }
+ el('download').disabled=!currentLogs.length
+}
+el('download').onclick=()=>{
+ const field=v=>typeof v==='number'?String(v):'"'+String(v).replace(/^[\s=+@-]/,m=>"'"+m).replaceAll('"','""')+'"'
+ const rows=currentLogs.map(q=>[new Date(q.time).toISOString(),q.name,q.path,q.dex,q.pools.join(' '),q.input,q.output,q.gas,q.net].map(field).join(','))
+ const a=document.createElement('a')
+ a.href=URL.createObjectURL(new Blob([['Time,Network,Path,Venues,Pools,Input,Output,GasUSD,NetUSD',...rows].join('\r\n')],{type:'text/csv'}))
+ a.download='areion-routes.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)
+}
 let active=false,busy=false,expanded=false,historyRows=[],session=null,version=0
 function detach(){
- session=null;version++;historyRows=[]
+ session=null;version++;walletLogs=[];historyRows=[]
  set('wallet','Connect wallet');set('account','Detached')
  set('notice','');refresh()
 }
@@ -18,8 +89,8 @@ el('wallet').onclick=async()=>{
   const [address]=await rpc('eth_requestAccounts')
   const chain=Number(await rpc('eth_chainId'))
   if(!/^0x[0-9a-f]{40}$/i.test(address))throw Error()
-  session={address,chain}
-  version++;historyRows=[]
+  session={address,chain,cache:new Map()}
+  version++;walletLogs=[];historyRows=[]
   set('wallet','Detach wallet');set('account',address.slice(0,6)+'…'+address.slice(-4))
   refresh()
  }catch{set('notice','Wallet connection unavailable.')}
@@ -34,20 +105,23 @@ async function local(data,user){
   if(user!==session)return
   await Promise.all(tokens.slice(i,i+5).map(async t=>{
    try{
+    const old=user.cache.get(t.id)
+    if(old&&old.time>Date.now()-30000){balances[t.id]=old.value;return}
     const hex=await rpc('eth_call',[{to:t.id,data:'0x70a08231'+user.address.slice(2).padStart(64,'0')},'latest'])
     if(!/^0x[0-9a-f]{64}$/i.test(hex))throw Error()
     balances[t.id]=Number(BigInt(hex))/10**t.dec
+    user.cache.set(t.id,{time:Date.now(),value:balances[t.id]})
    }catch{errors++}
   }))
  }
- const list=cycles(row?.graph||[],balances)
- const ranked=rank(list,balances)
+ const list=cycles(row?.graph||[],balances,Math.floor(data.updated/1000),data.config)
+ const ranked=rank(list,balances,data.config)
  const q=data.bridgeQuote
  if(q&&q.chain===user.chain&&balances[q.token]>=q.input){
   ranked.rows.push(q);ranked.count++
-  if(q.net>0)ranked.positive++
+  if(q.net>0){ranked.positive++;ranked.winning++}
  }
- Object.assign(data,{paths:list.length,seen:row?.tracked||0,quotes:ranked.count,positive:ranked.positive,routes:ranked.rows.sort((a,b)=>b.net-a.net),bridges:null})
+ Object.assign(data,{paths:list.length,lengths:ranked.lengths,winning:ranked.winning,seen:row?.tracked||0,quotes:ranked.count,positive:ranked.positive,routes:ranked.rows.sort((a,b)=>b.net-a.net),bridges:null})
  return !row?'Waiting for this network. Check the Pools tab for supported networks.':errors?errors+' token balances unavailable.':!list.length?'No round trip found for your available ERC-20 balances.':''
 }
 function plot(){
@@ -77,7 +151,14 @@ function render(d){
  el('toggle').disabled=false
  set('mode',(session?'WALLET BALANCES':'ALL NETWORKS')+' · PAPER MODE')
  for(const id of ['seen','paths','quotes','positive'])set(id,d[id])
- set('sizes',d.sizes.join(' · '))
+ if(!initial&&d.config){initial=true;factory=d.defaults;fill(d.config)}
+ set('sizes',d.sizes.filter(v=>v<=d.config?.maxUsd).join(' · ')+' · plus adaptive sizes based on token precision, balance, depth and estimated peak')
+ set('positive',d.winning??'—')
+ const counts=Object.entries(d.lengths||{})
+ set('depth',(session?'Wallet view':(d.discovered||0)+' discovered · '+d.seen+' / 1,000 priced')+' · '+(counts.length?'Longest tested route · '+counts.at(-1)[0]+' swaps':'Looking for paths'))
+ set('coverage',(d.discovered||0)+' discovered · '+(counts.length?counts.map(([n,v])=>n+' swaps ('+v+')').join(' · '):'Waiting for quotes'))
+ comparison(d.routes)
+ logRows(d)
  const best=d.routes[0]
  set('best',best?money(best.net):'—')
  set('bestRoute',best?best.name+' · '+best.path:'')
@@ -105,25 +186,23 @@ function render(d){
   const r=d.chains.find(x=>x.name===name)
   line(el('chains'),name+' · '+(r?r.tracked+' priced · '+r.conflicts+' conflicting directions · '+(r.error||r.dex||'Waiting for volume data')+' · Excluded '+r.top.join(', '):'Waiting'))
  }
- el('events').replaceChildren()
- for(const e of [...historyRows].reverse())line(el('events'),clock(e.time)+' · '+e.paths+' paths · '+e.quotes+' sizes · '+(e.best==null?'No estimate':money(e.best)))
 }
 async function refresh(action){
  if(busy)return
  busy=true
- const id=version
+ const id=version,generation=appGeneration
  try{
   const res=await fetch('/api/'+(action||'state'+(session?'?chain='+session.chain:'')),{method:action?'POST':'GET',headers:{'x-relay':'console'},signal:AbortSignal.timeout(8000)})
   if(!res.ok)throw Error()
   const d=await res.json()
-  if(id!==version)return
+  if(id!==version||generation!==appGeneration)return
   const notice=session&&d.running?await local(d,session):''
-  if(id!==version)return
+  if(id!==version||generation!==appGeneration)return
   set('notice',notice);render(d)
  }catch{
   render({phase:'Offline',networks:[],chains:[],sizes:[],routes:[],seen:'—',paths:'—',quotes:'—',positive:'—'})
   el('toggle').disabled=true;set('notice','Connection lost. Retrying…')
- }finally{busy=false;if(id!==version)refresh()}
+ }finally{busy=false;if(id!==version||generation!==appGeneration)refresh()}
 }
 el('toggle').onclick=()=>refresh(active?'stop':'start')
 el('more').onclick=()=>{expanded=!expanded;refresh()}

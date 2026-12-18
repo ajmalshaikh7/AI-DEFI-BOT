@@ -16,18 +16,19 @@ async function scan(signal,config){
   cache.set(url,{data,until:Date.now()+ttl})
   return data
  }
- async function syncRates(edges,rpc){
-  // SyncSwap getAmountOut(address,uint256,address) for one indicative input per direction.
+ async function contractRates(edges,rpc,equalizer){
+  // SyncSwap and Equalizer have different getAmountOut signatures.
   const checked=[]
   for(let i=0;i<edges.length;i+=10){
    const batch=edges.slice(i,i+10)
-   const units=batch.map(e=>BigInt(Math.max(1,Math.floor(10**e.a.dec/e.a.price))))
+   const units=batch.map(e=>BigInt(Math.max(1,Math.floor((equalizer ? 0.01 : 1)*10**e.a.dec/e.a.price))))
    const requests=batch.map((e,j)=>{
-    const data='0xff9c8ac6'+e.a.id.slice(2).padStart(64,'0')+units[j].toString(16).padStart(64,'0')+'0'.repeat(64)
+    const token=e.a.id.slice(2).padStart(64,'0'),amount=units[j].toString(16).padStart(64,'0')
+    const data=equalizer?'0xf140a35a'+amount+token:'0xff9c8ac6'+token+amount+'0'.repeat(64)
     return {jsonrpc:'2.0',id:j+1,method:'eth_call',params:[{to:e.pool,data},'latest']}
    })
    const answers=await get(rpc,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(requests)})
-   if(!Array.isArray(answers))throw Error('No SyncSwap RPC batch')
+   if(!Array.isArray(answers))throw Error('No pool RPC batch')
    for(const [j,e] of batch.entries()){
     const hex=answers.find(v=>v.id===j+1)?.result
     if(!/^0x[0-9a-f]{64}$/i.test(hex))continue
@@ -84,7 +85,7 @@ async function scan(signal,config){
     for(const [id,p] of r.catalog)if(!r.venues.some(d=>d.id===p.dex_id))r.catalog.delete(id)
     r.rankTime=now
     r.error=r.venues.length?'':'No other venues listed'
-    // Read the first page now, then alternate venues and follow cursors.
+    // Alternate venues and orderings as new results arrive.
     if(!r.venues.length)return
    }
    const d=r.venues.sort((a,b)=>a.next-b.next)[0]
@@ -109,7 +110,7 @@ async function scan(signal,config){
     for(const p of discard.slice(0,r.catalog.size-700))r.catalog.delete(p.id)
    }
   }catch(e){r.error=e.message.slice(0,90)}
-  finally{later(discover,5400)}
+  finally{later(discover,6300)}
  }
  async function gasLoop(){
   for(const r of markets){
@@ -133,8 +134,9 @@ async function scan(signal,config){
    const due=[...candidate.catalog.values()].filter(p=>!p.busy&&(!p.checked||p.checked<now-(p.edges?.length?40000:180000)))
    if(!due.length)continue
    due.sort((a,b)=>a.checked-b.checked)
-   const sync=due[0].dex_id.startsWith('syncswap')
-   selected=due.filter(p=>p.dex_id.startsWith('syncswap')===sync).slice(0,sync?15:25)
+   const kind=p=>p.dex_id.startsWith('syncswap')?'syncswap':p.dex_id==='equalizer'?'equalizer':'spot'
+   const type=kind(due[0])
+   selected=due.filter(p=>kind(p)===type).slice(0,type==='spot'?25:15)
    r=candidate
    break
   }
@@ -148,7 +150,8 @@ async function scan(signal,config){
     const p=data.pairs?.find(p=>p.chainId===r.slug&&p.pairAddress.toLowerCase()===d.id)
     if(p)batch.push(...edges(p,d,{...r,coins}))
    }
-   if(batch.length&&selected[0].dex_id.startsWith('syncswap'))batch=await syncRates(batch,r.rpc)
+   const eq=selected[0].dex_id==='equalizer'
+   if(batch.length&&(eq||selected[0].dex_id.startsWith('syncswap')))batch=await contractRates(batch,r.rpc,eq)
    for(const p of selected){
     p.edges=batch.filter(e=>e.pool===p.id)
     p.time=now

@@ -1,5 +1,12 @@
 const {reconcile,sizes,venues,edges,cycles,rank,eligible,USDC,simulationStatus}=require('./engine')
-const {simulate,loadExecutionConfig,buildCalls,routeExpiry,PRICE_TTL,POOL_TTL}=require('./execution.cjs')
+// Older EC2 images copy only the scanner and public assets. On such images
+// wallet simulation runs in the browser. Server simulation must fail closed.
+let executionModule
+try {executionModule=require('./execution.cjs')}catch(e){
+ if(e.code!=='MODULE_NOT_FOUND')throw e
+ executionModule={loadExecutionConfig:()=>({}),PRICE_TTL:90000,POOL_TTL:30000}
+}
+const {simulate,loadExecutionConfig,buildCalls,routeExpiry,PRICE_TTL,POOL_TTL}=executionModule
 const networks=require('./seed.json')
 // Use an address-checked reference external to the candidate pool for fee conversion.
 function feePrices(chain,native,token,time){
@@ -73,7 +80,7 @@ async function scan(signal,config){
 
  const ttl=120000
  const markets=networks.map(([name,chain,slug,platform,rpc])=>({
-  name,chain,slug,platform,rpc,root:'https://api.dexpaprika.com/networks/'+slug,
+  name,chain,slug,platform,rpc,visited:chain===43114?-1:0,root:'https://api.dexpaprika.com/networks/'+slug,
   top:[],venues:[],catalog:new Map(),gasTime:0,rankTime:0
  }))
  let prices
@@ -89,7 +96,7 @@ async function scan(signal,config){
    const {chains}=await get('https://li.quest/v1/chains')
    prices=new Map(chains.map(c=>[c.id,c.nativeToken.priceUSD]))
    prices.time=time
-   await Promise.all(markets.filter(r=>execution[r.chain]&&!execution[r.chain].error).map(async r=>{
+   await Promise.all(markets.filter(r=>r.chain===43114||execution[r.chain]&&!execution[r.chain].error).map(async r=>{
     try{
      const token=await get('https://li.quest/v1/token?'+new URLSearchParams({chain:r.chain,token:USDC[r.chain]}))
      r.feePrices=feePrices(r.chain,prices.get(r.chain),token,time)
@@ -111,7 +118,8 @@ async function scan(signal,config){
     const j=await get(r.root+'/dexes?limit=100')
     const {top,others}=venues(j.dexes)
     r.top=top
-    r.venues=others.sort((a,b)=>b.pools_count-a.pools_count).map(d=>({id:d.dex_id,next:0,pass:0,volume:d.pools_count}))
+    const preferred=d=>r.chain===43114&&['pangolin','traderjoe'].includes(d.dex_id)?1:0
+    r.venues=others.sort((a,b)=>preferred(b)-preferred(a)||b.pools_count-a.pools_count).map(d=>({id:d.dex_id,next:0,pass:0,volume:d.pools_count}))
     for(const [id,p] of r.catalog)if(!r.venues.some(d=>d.id===p.dex_id))r.catalog.delete(id)
     r.rankTime=now
     r.error=r.venues.length?'':'No other venues listed'
@@ -219,7 +227,7 @@ async function scan(signal,config){
    if(scope&&scope.chain!==r.chain)continue
    const list=cycles(usable,scope?.balances,round,config)
    const cfg=execution[r.chain]
-   const freshCandidate=cfg&&!cfg.error&&r.feePrices?q=>q.legs.every(leg=>
+   const freshCandidate=r.chain===43114?q=>q.legs.every(l=>['pangolin','traderjoe'].includes(l.dexId)&&l.observedAt>Date.now()-POOL_TTL):cfg&&!cfg.error&&r.feePrices?q=>q.legs.every(leg=>
     leg.observedAt>Date.now()-POOL_TTL&&Object.hasOwn(cfg.routers,leg.dexId)&&/^0x[0-9a-f]{40}$/.test(leg.pool)):null
    const ranked=rank(list,scope?.balances,config,freshCandidate)
    for(const [n,count] of Object.entries(ranked.lengths))lengths[n]=(lengths[n]||0)+count
@@ -253,7 +261,10 @@ async function scan(signal,config){
    }
    q.simulation=await simulate(q,execution[q.chain],call,r.feePrices)
   }))
-  return {chains,winning,lengths,discovered,seen:chains.reduce((n,r)=>n+r.tracked,0),paths,routes:shortlist,quotes,positive,simulated:shortlist.filter(q=>simulationStatus(q.simulation)==='passed').length,updated:Date.now()}
+  const avalanche=markets.find(r=>r.chain===43114)
+  const walletRoutes=routes.filter(q=>q.chain===43114&&q.net>0&&q.legs.every(l=>
+    ['pangolin','traderjoe'].includes(l.dexId)&&l.observedAt>Date.now()-POOL_TTL)).slice(0,3)
+  return {walletRoutes,feePrices:avalanche?.feePrices||null,chains,winning,lengths,discovered,seen:chains.reduce((n,r)=>n+r.tracked,0),paths,routes:shortlist,quotes,positive,simulated:shortlist.filter(q=>simulationStatus(q.simulation)==='passed').length,updated:Date.now()}
  }
 }
 module.exports={scan,networks,sizes,feePrices,selectForSimulation,visibleRoutes}

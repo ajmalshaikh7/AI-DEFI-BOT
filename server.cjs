@@ -1,5 +1,6 @@
 const fs=require('node:fs'),path=require('node:path'),http=require('node:http')
 
+const {randomUUID}=require('node:crypto')
 const market=require('./market')
 const dir=process.env.DATA_DIR||path.join(__dirname,'data')
 fs.mkdirSync(dir,{recursive:true})
@@ -11,7 +12,7 @@ const config=migrateSettings(saved.config||{})
 const state={running,config,defaults,logs:[],networks:market.networks.map(n=>n[0]),sizes:market.sizes}
 let worker,timer,revision=0
 function clearResults(){
- Object.assign(state,{chains:[],lengths:{},winning:0,discovered:0,paths:0,seen:0,routes:[],quotes:0,positive:0,simulated:0,updated:null,issue:''})
+ Object.assign(state,{walletRoutes:[],feePrices:null,chains:[],lengths:{},winning:0,discovered:0,paths:0,seen:0,routes:[],quotes:0,positive:0,simulated:0,updated:null,issue:''})
 }
 function prune(){
  if(state.updated&&Date.now()-state.updated>45000){clearResults();state.phase='Refreshing'}
@@ -24,6 +25,7 @@ function snapshot(){
  return {...state,routes,simulated:routes.filter(q=>q.simulation?.status==='passed').length}
 }
 function control(on){
+ state.scanId=randomUUID()
  worker?.abort()
  clearTimeout(timer)
  clearResults()
@@ -55,21 +57,30 @@ function control(on){
  poll()
 }
 control(running)
-const files={'/engine.js':'engine.js','/':'index.html','/console.js':'console.js','/style.css':'style.css','/brand.webp':'brand.webp'}
+const files={'/exact.js':'exact.js','/avalanche.json':'avalanche.json','/avalanche.js':'avalanche.js','/engine.js':'engine.js','/':'index.html','/console.js':'console.js','/style.css':'style.css','/brand.webp':'brand.webp'}
 http.createServer(async(req,res)=>{
  const send=(status,data,type='application/json')=>{
-  res.writeHead(status,{'Content-Type':type.startsWith('image/')?type:type+'; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",'Referrer-Policy':'no-referrer'})
+  res.writeHead(status,{'Content-Type':type.startsWith('image/')?type:type+'; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'self'; script-src 'self'; connect-src 'self' https://api.avax.network; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",'Referrer-Policy':'no-referrer'})
   res.end(typeof data==='string'||Buffer.isBuffer(data)?data:JSON.stringify(data))
  }
  if(!['127.0.0.1:8794','localhost:8794'].includes(req.headers.host))return send(403,{error:'Use localhost:8794'})
  if(req.method==='GET'){
+  if(req.url==='/run')return send(200,{scanId:state.scanId,running:state.running})
+  if(req.url==='/ethers.js'){
+   const vendor=path.join(__dirname,'public','ethers.umd.min.js.gz')
+   if(!fs.existsSync(vendor))return send(404,{error:'Missing wallet library'})
+   res.writeHead(200,{'Content-Type':'text/javascript','Content-Encoding':'gzip','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'})
+   return res.end(fs.readFileSync(vendor))
+  }
   if(req.url==='/health')return send(200,{phase:state.phase})
   if(req.url==='/api/state'||/^\/api\/state\?chain=\d+$/.test(req.url)){
    return send(200,snapshot())
   }
   if(Object.hasOwn(files,req.url)){
    const f=files[req.url]
-   return send(200,fs.readFileSync(path.join(__dirname,f==='engine.js'?'':'public',f),f.endsWith('webp')?undefined:'utf8'),f.endsWith('webp')?'image/webp':f.endsWith('js')?'text/javascript':f.endsWith('css')?'text/css':'text/html')
+   const src=path.join(__dirname,f==='engine.js'?'':'public',f)
+   if(!fs.existsSync(src))return send(404,{error:'Missing asset'})
+   return send(200,fs.readFileSync(src),f.endsWith('webp')?'image/webp':f.endsWith('.json')?'application/json':f.endsWith('.js')?'text/javascript':f.endsWith('css')?'text/css':'text/html')
   }
  }
  if(req.method==='POST'&&['/api/start','/api/stop','/api/settings'].includes(req.url)){
@@ -82,6 +93,7 @@ http.createServer(async(req,res)=>{
     fs.writeFileSync(file+'.tmp',JSON.stringify({running:state.running,config:value}))
     fs.renameSync(file+'.tmp',file)
     Object.assign(config,value)
+    state.scanId=randomUUID()
     revision++
     state.logs=[]
     clearResults()

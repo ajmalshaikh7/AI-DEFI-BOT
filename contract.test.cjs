@@ -18,11 +18,11 @@ const chain=146
 const cap=20_000_000_000n, reserve=1000n
 // Only start a disposable, locally bound node. No external RPC or wallet
 // configuration is read by this test. Never echo the node's account output.
-async function localNode(){
+async function localNode(id=chain){
   const arch=process.arch==='x64'?'amd64':process.arch
   const name=process.platform==='win32'?'anvil.exe':'anvil'
   const bin=require.resolve('@foundry-rs/anvil-'+process.platform+'-'+arch+'/bin/'+name)
-  const child=spawn(bin,['--host','127.0.0.1','--port','0','--chain-id',String(chain),
+  const child=spawn(bin,['--host','127.0.0.1','--port','0','--chain-id',String(id),
     '--hardfork','shanghai','--no-cors'],{stdio:['ignore','pipe','ignore']})
   const cleanup=()=>child.kill()
   process.once('exit',cleanup)
@@ -199,4 +199,65 @@ async function main(){
     console.log('Three-hop test transaction gas',String(receipt.gasUsed),'calldata bytes',(executor.encodeFunctionData('executeRoute',tradeArgs).length-2)/2)
   }finally{p.destroy();node.close()}
 }
-main().catch(e=>{console.error(e);process.exitCode=1})
+
+async function avalancheRun(){
+  const node=await localNode(43114)
+  const p=new JsonRpcProvider(node.url,undefined,{cacheTimeout:-1,pollingInterval:25,batchMaxCount:1})
+  try{
+    const owner=await p.getSigner(0),delegate=await p.getSigner(1)
+    const usdc=USDC[43114]
+    await p.send('anvil_setCode',[usdc,'0x'+mock.MockToken.evm.deployedBytecode.object])
+    const u=new Contract(usdc,mock.MockToken.abi,owner)
+    const send=async tx=>(await tx).wait()
+    const deploy=async (a,...args)=>{
+      const c=await new ContractFactory(a.abi,a.evm.bytecode.object,owner).deploy(...args)
+      await c.waitForDeployment()
+      return c
+    }
+    const build=require('./compile.cjs').build()
+    const e=await deploy(artifact,usdc,owner.address)
+    assert.equal(keccak256(await p.getCode(e.target)),build.runtimeHash(43114,owner.address))
+    assert.notEqual(build.runtimeHash(43114,delegate.address),build.runtimeHash(43114,owner.address))
+    const a=await deploy(mock.MockToken,'A'),b=await deploy(mock.MockToken,'B')
+    const path=[u,a,b,u],targets=[],calls=[]
+    for(let i=0;i<3;i++){
+      const r=await deploy(mock.MockRouter,path[i].target,path[i+1].target,i===2?10030:10000)
+      targets.push(r.target)
+      await send(path[i+1].mint(r.target,100000000n))
+      calls.push([r.target,solidityPacked(['bytes4','address','address','uint256'],
+        [router.getFunction('swapExactTokensForTokens').selector,await r.pair(),path[i+1].target,1n])])
+    }
+    const now=async()=>Number((await p.getBlock('latest')).timestamp)
+    const two=targets.slice(0,2)
+    const args=[delegate.address,cap,reserve,FLOOR+5000n,await now()+600,1,two,two]
+    await assert.rejects(e.startRun.staticCall(...args))
+    await send(u.mint(e.target,AMOUNT))
+    await assert.rejects(e.connect(delegate).startRun.staticCall(...args))
+    for(const [index,value] of [[0,owner.address],[1,0],[2,0],[3,19999],[4,await now()+4000],[5,0],[5,21]]){
+      const bad=[...args];bad[index]=value
+      await assert.rejects(e.startRun.staticCall(...bad))
+    }
+    await assert.rejects(e.startRun.staticCall(...args,{value:50000000000000001n}))
+    await send(e.setRouter(targets[2],targets[2]))
+    const original=await p.getBalance(delegate.address)
+    await send(e.startRun(...args,{value:123456n}))
+    assert.equal(await p.getBalance(delegate.address),original+123456n)
+    const swap=e.connect(delegate).executeRoute
+    await assert.rejects(swap.staticCall(calls,AMOUNT,FLOOR+reserve,await now()+20))
+    await send(swap(calls,AMOUNT,26000n,await now()+20))
+    assert.equal(await e.remaining(),0n)
+    assert.equal(await u.balanceOf(e.target),10030000n)
+    await assert.rejects(swap.staticCall(calls,AMOUNT,26000n,await now()+20))
+    await send(e.startRun(...args))
+    await p.send('evm_increaseTime',[610]);await p.send('evm_mine',[])
+    await assert.rejects(swap.staticCall(calls,AMOUNT,26000n,await now()+20))
+    await assert.rejects(e.connect(delegate).closeRun.staticCall())
+    await send(e.closeRun())
+    assert.equal(await e.paused(),true)
+    assert.equal(await e.operator(),owner.address)
+    assert.equal(await u.balanceOf(e.target),0n)
+    assert.equal(await u.balanceOf(owner.address),10030000n)
+    console.log('Avalanche session passed: code pin, gas funding, owner, expiry, floor, count and recovery.')
+  }finally{p.destroy();node.close()}
+}
+main().then(avalancheRun).catch(e=>{console.error(e);process.exitCode=1})

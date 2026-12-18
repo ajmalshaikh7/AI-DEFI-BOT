@@ -35,6 +35,11 @@ contract AreionExecutor is ReentrancyGuard {
     uint256 public constant NET_FLOOR = 20_000;
     mapping(address => address) public allowedRouters;
 
+    // Avalanche uses explicit, expiring runs. The browser also counts reverted attempts.
+    uint48 public runUntil;
+    uint16 public remaining;
+    uint32 public runFloor;
+    event RunStarted(address indexed signer, uint48 until, uint16 count, uint256 gasFunding);
     event RouteExecuted(uint256 amountIn, uint256 grossProfit, address indexed operator);
     event RouterConfigured(address indexed router, address indexed factory);
     event OperatorConfigured(address indexed operator);
@@ -62,7 +67,9 @@ contract AreionExecutor is ReentrancyGuard {
     modifier onlyOwner() { if (msg.sender != owner) revert OwnerOnly(); _; }
     constructor(address nativeUSDC, address initialOperator) {
         if (nativeUSDC.code.length == 0 || initialOperator == address(0)) revert BadConfiguration();
-        if (block.chainid == 42161) {
+        if (block.chainid == 43114) {
+            if (nativeUSDC != address(bytes20(hex"b97ef9ef8734c71904d8002f8b6bc66dd9c48a6e"))) revert BadConfiguration();
+        } else if (block.chainid == 42161) {
             if (nativeUSDC != address(bytes20(hex"af88d065e77c8cc2239327c5edb3a432268e5831"))) revert BadConfiguration();
         } else if (block.chainid == 8453) {
             if (nativeUSDC != address(bytes20(hex"833589fcd6edb6e08f4c7c32d4f71b54bda02913"))) revert BadConfiguration();
@@ -77,6 +84,44 @@ contract AreionExecutor is ReentrancyGuard {
 
     function executionPolicy() external view returns (address, address, bool, uint64, uint24) {
         return (address(usdc), operator, paused, maxGasPriceWei, minGasReserve);
+    }
+    /// @dev The only AVAX sent goes to a dedicated, owner-selected gas account.
+    /// The principal is prefunded separately, with no standing wallet allowance.
+    function startRun(address signer, uint64 cap, uint24 reserve, uint32 floor,
+                      uint48 until, uint16 count, address[2] calldata routers,
+                      address[2] calldata factories) external payable onlyOwner nonReentrant {
+        if (block.chainid != 43114 || signer == address(0) || signer == owner ||
+            signer.code.length != 0 || msg.value > 0.05 ether ||
+            until <= block.timestamp || until > block.timestamp + 1 hours ||
+            count == 0 || count > 20 || cap == 0 || cap > 100 gwei ||
+            reserve == 0 || floor < NET_FLOOR || usdc.balanceOf(address(this)) < AMOUNT_IN)
+            revert BadConfiguration();
+        for (uint256 i; i < 2; ++i) {
+            if (factories[i] == address(0)) revert BadConfiguration();
+            _setRouter(routers[i], factories[i]);
+        }
+        operator = signer;
+        maxGasPriceWei = cap;
+        minGasReserve = reserve;
+        runFloor = floor;
+        runUntil = until;
+        remaining = count;
+        paused = false;
+        if (msg.value != 0) {
+            (bool sent,) = payable(signer).call{value: msg.value}("");
+            if (!sent) revert BadConfiguration();
+        }
+        emit RunStarted(signer, until, count, msg.value);
+        emit Paused(false);
+    }
+    function closeRun() external onlyOwner nonReentrant {
+        paused = true;
+        remaining = 0;
+        runUntil = 0;
+        operator = owner;
+        emit Paused(true);
+        uint256 amount = usdc.balanceOf(address(this));
+        if (amount != 0) usdc.safeTransfer(owner, amount);
     }
     function setOperator(address next) external onlyOwner {
         if (next == address(0)) revert BadConfiguration();
@@ -96,6 +141,9 @@ contract AreionExecutor is ReentrancyGuard {
         emit Paused(value);
     }
     function setRouter(address router, address factory) external onlyOwner {
+        _setRouter(router, factory);
+    }
+    function _setRouter(address router, address factory) private {
         if (factory != address(0)) {
             if (router.code.length == 0 || factory.code.length == 0 ||
                 IV2Router(router).factory() != factory) revert BadConfiguration();
@@ -112,6 +160,11 @@ contract AreionExecutor is ReentrancyGuard {
         external nonReentrant returns (uint256 profit)
     {
         if (msg.sender != operator || paused) revert ExecutionDisabled();
+        if (block.chainid == 43114) {
+            if (block.timestamp >= runUntil || remaining == 0) revert ExecutionDisabled();
+            if (minProfit < uint256(runFloor) + minGasReserve) revert InvalidTradeLimits();
+            --remaining;
+        }
         // GASPRICE exposes the effective execution price, not a rollup's separate data fees.
         if (tx.gasprice > maxGasPriceWei) revert FeeCapExceeded();
         if (amountIn != AMOUNT_IN || minProfit < NET_FLOOR + minGasReserve) revert InvalidTradeLimits();

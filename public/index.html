@@ -1,9 +1,10 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>areiōn</title><link rel="stylesheet" href="/style.css"><script defer src="/engine.js"></script><script defer src="/console.js"></script></head>
-<body><header><nav><b class="brand"><img src="/brand.webp" alt="Areiōn"/></b><div id="tabs"><button aria-current="page">Intelligence</button><button>Pools</button><button>Route log</button><button>Settings</button></div><button id="wallet">Connect wallet</button></nav></header>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>areiōn</title><link rel="stylesheet" href="/style.css"><script defer src="/engine.js"></script><script defer src="/ethers.js" integrity="sha384-OwtfwhPoP4aGLIw192UbPWjNbSkb7AllEbIhEJ01Yp8MxhNLLNUMA+DSjh6Zct05" crossorigin="anonymous"></script><script defer src="/exact.js"></script><script defer src="/avalanche.js"></script><script defer src="/console.js"></script></head>
+<body><header><nav><b class="brand"><img src="/brand.webp" alt="Areiōn"/></b><div id="tabs"><button aria-current="page">Intelligence</button><button>Pools</button><button>Route log</button><button>Settings</button></div><select id="providers" aria-label="Wallet provider" hidden></select><button id="wallet">Connect wallet</button></nav></header>
 <main>
 <div class="line"><div><small id="mode">USDC-ONLY · SIMULATION MODE</small><h1 id="title">Intelligence</h1></div><div class="line"><span id="phase">Connecting</span><button id="toggle" disabled>Start scan</button></div></div>
 <p id="notice" role="status"></p>
+<section class="sessionBox"><div class="line"><strong id="runState">Trading off</strong><button id="runSettings">Avalanche settings</button></div><p id="runInfo" role="status">Connect a wallet to configure a capped Avalanche run.</p><p id="receipt"></p></section>
 <article>
 <section class="hero">
 <div><small>BEST SCREENING ESTIMATE</small><h2 id="best">—</h2><div id="bestRoute"></div><p id="note">Looking for round trips</p></div>
@@ -18,12 +19,38 @@
 <p id="verified" role="status">No current simulation passes</p>
 <section class="scroll"><table><thead><tr><th>Path &amp; exchanges</th><th>Input</th><th>Est. output</th><th>Est. gas (USDC)</th><th>Est. net</th><th>Network</th><th>Simulation</th></tr></thead><tbody id="results"></tbody></table><p id="empty"></p></section>
 <section id="routeInspector"><div class="line"><h3>Selected route · liquidity pools</h3><small id="routeState">No route selected</small></div><p id="routeSummary">Select a route above to inspect its pools.</p><div id="routeHops"></div><p id="simulationReason"></p></section>
-<p>Each route starts and ends in native USDC on one chain. A passed simulation reflects one block. Tokens and prices can change. Broadcasting is disabled.</p>
+<p>Each route starts and ends in native USDC on one chain. A passed simulation reflects one block. Tokens and prices can change. Only an approved Avalanche session can submit trades.</p>
 </article>
 <article hidden><h3>Markets by network</h3><p>Two largest exchange families by reported daily volume excluded per network.</p><p id="coverage"></p><section id="chains"></section><section><div class="line"><h3>Priced liquidity pools</h3><label>Network <select id="poolNetwork"></select></label></div><p id="poolCount"></p><label>Search pools<input id="poolSearch" type="search" placeholder="DEX, pair or pool address"></label><div class="scroll"><table><thead><tr><th>Pool / pair</th><th>DEX</th><th>Liquidity (USD)</th><th>Route screening</th></tr></thead><tbody id="poolRows"></tbody></table></div><div class="line"><button id="poolPrev">Previous</button><span id="poolPage"></span><button id="poolNext">Next</button></div></section></article>
 <article hidden><div class="line"><h3>Recent routes</h3><button id="download">Export CSV</button></div><p id="logInfo"></p>
 <section class="scroll"><table><thead><tr><th>Time / Network</th><th>Path &amp; exchanges</th><th>Input</th><th>Est. output</th><th>Est. gas (USDC)</th><th>Est. net</th><th>At scan time</th></tr></thead><tbody id="events"></tbody></table></section></article>
-<article hidden><h3>Scanner settings</h3>
+<article hidden>
+<section id="runPanel">
+<div class="line"><h3>Avalanche C-Chain</h3><small>WALLET APPROVAL REQUIRED</small></div>
+<p>One executor per owner. A run uses 10 native USDC per route. The separate gas account can trade only during its approved window. A failed transaction still costs AVAX.</p>
+<form id="limits">
+<div class="fields">
+<label>Minimum net profit · USDC<input name="floor" type="number" min="0.02" max="10" step="0.001" required value="0.02"></label>
+<label>Maximum fee · gwei per gas<input name="cap" type="number" min="0.01" max="100" step="0.01" required value="12"></label>
+<label>Trading gas budget · AVAX<input name="budget" type="number" min="0.0001" max="0.05" step="0.0001" required value="0.01"></label>
+<label>Maximum attempts<input name="attempts" type="number" min="1" max="20" step="1" required value="3"></label>
+<label>Run length · minutes<input name="minutes" type="number" min="1" max="60" step="1" required value="10"></label>
+<label>Setup gas budget · AVAX<input name="setup" type="number" min="0.001" max="0.2" step="0.001" required value="0.04"></label>
+</div>
+<div class="actions"><button id="saveRun">Save limits</button><button type="reset">Restore defaults</button><span id="limitsMessage" role="status">Saved on this device</span></div>
+</form>
+<h4>Wallet setup</h4><p>Use an injected browser wallet or its in-app browser on Avalanche. Setup, funding and run approval each require a wallet signature. The trading budget tops up a browser gas account in AVAX. Withdrawal and gas recovery cost extra. Check the amounts and fees in your wallet. Changing a limit stops the current run. A new scan needs fresh run approval.</p>
+<label>Executor address · saved locally<input id="executorAddress" autocomplete="off" spellcheck="false" placeholder="Deploy once or enter your existing executor"></label>
+<div class="actions">
+<button id="deployRun">Deploy executor</button><button id="verifyRun">Verify executor</button>
+<button id="fundRun">Fund to 10 USDC</button><button id="armRun">Approve capped run</button>
+</div>
+<p id="runDetails"></p>
+<h4>Stop and recover</h4>
+<p>Stop scan immediately blocks new submissions from this tab. It cannot recall a submitted transaction. Close the run on-chain to revoke access and return all executor USDC. Return unused AVAX before clearing site data or changing devices. Losing browser storage can strand the gas balance.</p>
+<div class="actions"><button id="closeRun">Close and withdraw USDC</button><button id="sweepRun">Return unused AVAX</button></div>
+<p id="gasAccount"></p>
+</section><h3>Scanner settings</h3>
 <form id="options"><section><div class="fields">
 <label>Maximum swaps per route<input name="maxSwaps" type="number" min="3" max="5" required></label>
 <label>Fixed route input<input value="10 native USDC" disabled></label>
@@ -32,5 +59,5 @@
 <label>Recalculate every (seconds)<input name="interval" type="number" min="3" max="30" required></label>
 </div>
 <p>Shared scanner settings. Saving starts a fresh route log. Only settings and the run switch survive restarts.</p>
-<div class="actions"><button id="save">Save settings</button><button type="button" id="defaults">Load defaults</button><span role="status" id="saved"></span></div></section></form><section><h4>Starting and ending asset</h4><p>Exactly 10 native USDC, on one chain, with at least $10,000 reported liquidity per pool. Intermediate ERC-20 tokens may vary; only the entry and exit must be native USDC. Wallet connection is read-only; the executor's separate balance funds simulation.</p><h4>Verification</h4><p>The scanner requires at least 0.02 USDC after reserving fees. The executor enforces the supplied minimum profit and the owner’s gas limits. Failed swaps revert all token movements but mined failures still consume gas. A reviewed deployed executor and router mappings are required to run eth_call. Simulations do not prove a token will remain safe.</p></section></article>
+<div class="actions"><button id="save">Save settings</button><button type="button" id="defaults">Load defaults</button><span role="status" id="saved"></span></div></section></form><section><h4>Starting and ending asset</h4><p>Exactly 10 native USDC, on one chain, with at least $10,000 reported liquidity per pool. Intermediate ERC-20 tokens may vary; only the entry and exit must be native USDC. A wallet connection alone does not authorize trading.</p><h4>Verification</h4><p>The scanner requires at least 0.02 USDC after reserving fees. The executor enforces the supplied minimum profit and the owner’s gas limits. Failed swaps revert all token movements but mined failures still consume gas. A reviewed deployed executor and router mappings are required to run eth_call. Simulations do not prove a token will remain safe.</p></section></article>
 </main></body></html>

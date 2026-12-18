@@ -25,6 +25,7 @@ form.onsubmit=async ev=>{
  el('save').disabled=true
  try{
   settings(data)
+  trading?.stop('Scanner settings changed')
   const r=await fetch('/api/settings',{method:'POST',headers:{'content-type':'application/json','x-relay':'console'},body:JSON.stringify(data)})
   if(!r.ok)throw Error()
   appGeneration++;historyRows=[];walletLogs=[]
@@ -76,26 +77,51 @@ el('download').onclick=()=>{
  a.download='areion-routes.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)
 }
 let active=false,busy=false,expanded=false,historyRows=[],session=null,version=0
+const providers=[]
+function addProvider(provider,name){
+ if(!provider?.request||providers.some(p=>p.provider===provider))return
+ const o=document.createElement('option')
+ o.value=String(providers.length);o.textContent=String(name).slice(0,42)
+ providers.push({provider,name})
+ el('providers').append(o)
+ el('providers').hidden=providers.length<2
+}
+window.addEventListener('eip6963:announceProvider',e=>addProvider(e.detail?.provider,e.detail?.info?.name||'Browser wallet'))
+window.dispatchEvent(new Event('eip6963:requestProvider'))
+for(const p of window.ethereum?.providers||[])addProvider(p,'Browser wallet '+(providers.length+1))
+if(!providers.length)addProvider(window.ethereum,'Browser wallet')
+const trading=window.AvalancheApp?.(()=>session,()=>model)
+el('runSettings').onclick=()=>document.querySelectorAll('#tabs button')[3].click()
 function detach(){
+ trading?.stop('Wallet disconnected')
+ session?.provider.removeListener?.('accountsChanged',detach)
+ session?.provider.removeListener?.('chainChanged',detach)
+ session?.provider.removeListener?.('disconnect',detach)
+ el('providers').disabled=false
  session=null;version++;walletLogs=[];historyRows=[]
  set('wallet','Connect wallet');set('account','Detached')
  set('notice','');refresh()
 }
-const rpc=(method,params=[])=>window.ethereum.request({method,params})
+const rpc=(method,params=[])=>session.provider.request({method,params})
 el('wallet').onclick=async()=>{
  if(session)return detach()
- if(!window.ethereum)return set('notice','No browser wallet detected.')
+ if(!providers.length)addProvider(window.ethereum,'Browser wallet')
+ const provider=providers[Number(el('providers').value)]?.provider
+ if(!provider)return set('notice','Open in a wallet browser or install a browser wallet that supports Ethereum accounts.')
  try{
-  const [address]=await rpc('eth_requestAccounts')
-  const chain=Number(await rpc('eth_chainId'))
+  const [address]=await provider.request({method:'eth_requestAccounts'})
+  const chain=Number(await provider.request({method:'eth_chainId'}))
   if(!/^0x[0-9a-f]{40}$/i.test(address))throw Error()
-  session={address,chain,cache:new Map()}
+  session={address,chain,provider}
+  el('providers').disabled=true
+  for(const ev of ['accountsChanged','chainChanged','disconnect'])provider.on?.(ev,detach)
+  trading?.connected()
   version++;walletLogs=[];historyRows=[]
   set('wallet','Detach wallet');set('account',address.slice(0,6)+'…'+address.slice(-4))
   refresh()
  }catch{set('notice','Wallet connection unavailable.')}
 }
-for(const ev of ['accountsChanged','chainChanged','disconnect'])window.ethereum?.on?.(ev,detach)
+
 async function local(data,user){
  const row=data.chains.find(r=>r.chain===user.chain)
  data.routes=data.routes.filter(q=>q.chain===user.chain)
@@ -181,10 +207,11 @@ function plot(){
  ctx.beginPath();ctx.arc(x,y,6,0,Math.PI*2);ctx.fillStyle='white';ctx.fill()
 }
 function render(d){
- active=d.running
+ model=d;active=d.running
+ trading?.update(d)
  set('phase',d.phase);set('toggle',active?'Stop scan':'Start scan')
  el('toggle').disabled=false
- set('mode',(session?'WALLET CHAIN':'ALL NETWORKS')+' · USDC ONLY · SIMULATION')
+ set('mode',(session?'WALLET CHAIN':'ALL NETWORKS')+' · USDC ONLY · '+(trading?.isActive()?'LIVE SESSION':'SIMULATION'))
  for(const id of ['seen','paths','quotes','positive'])set(id,d[id])
  if(!initial&&d.config){initial=true;factory=d.defaults;fill(d.config)}
  set('positive',d.winning??'—')
@@ -237,6 +264,7 @@ async function refresh(action){
   if(!res.ok)throw Error()
   const d=await res.json()
   if(id!==version||generation!==appGeneration)return
+  if(!d.running&&trading?.isActive())trading.stop('Remote scan stopped')
   const notice=session&&d.running?await local(d,session):''
   if(id!==version||generation!==appGeneration)return
   set('notice',notice);render(d)
@@ -245,7 +273,18 @@ async function refresh(action){
   el('toggle').disabled=true;set('notice','Connection lost. Retrying…')
  }finally{busy=false;if(id!==version||generation!==appGeneration)refresh()}
 }
-el('toggle').onclick=()=>refresh(active?'stop':'start')
+el('toggle').onclick=async()=>{
+ if(active){
+  trading?.stop('Scan stopped')
+  appGeneration++
+  // Never discard a Stop click while the regular refresh is still in flight.
+  try{
+   const r=await fetch('/api/stop',{method:'POST',headers:{'x-relay':'console'},signal:AbortSignal.timeout(6000)})
+   if(!r.ok)throw Error()
+   render(await r.json())
+  }catch{set('notice','Local trading stopped. Server stop unconfirmed.')}
+ }else refresh('start')
+}
 el('more').onclick=()=>{expanded=!expanded;refresh()}
 document.querySelectorAll('#tabs button').forEach((b,i)=>b.onclick=()=>{
  document.querySelector('[aria-current]').removeAttribute('aria-current')

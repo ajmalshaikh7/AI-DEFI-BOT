@@ -139,4 +139,5 @@ function rank(paths,hold,config=defaults,canSimulate){
  }
  return {rows:leaders,count,positive,winning,lengths}
 }
+if(typeof window!=='undefined')window.AreionRules=Object.freeze({USDC,INPUT,MIN_LIQUIDITY,NET_FLOOR})
 if(typeof module!=='undefined')module.exports={USDC,INPUT,MIN_LIQUIDITY,NET_FLOOR,defaults,settings,migrateSettings,reconcile,sizes,venues,edges,cycles,rank,address,eligible,validPath,simulationStatus}

@@ -3,7 +3,7 @@ const set=(id,text)=>el(id).textContent=text
 const line=(parent,text)=>{const div=document.createElement('div');div.textContent=text;parent.append(div)}
 const clock=t=>new Date(t).toLocaleTimeString()
 const fmt=n=>Number(n.toPrecision(7)).toString()
-const money=n=>(n<0?'−':n>0?'+':'')+'$'+Math.abs(n).toFixed(7)
+const money=n=>(n<0?'−':n>0?'+':'')+Math.abs(n).toFixed(6)+' USDC'
 let currentLogs=[],walletLogs=[],initial=false,factory,model,appGeneration=0
 const form=el('options')
 function fill(config){
@@ -25,6 +25,7 @@ form.onsubmit=async ev=>{
  el('save').disabled=true
  try{
   settings(data)
+  trading?.stop('Scanner settings changed')
   const r=await fetch('/api/settings',{method:'POST',headers:{'content-type':'application/json','x-relay':'console'},body:JSON.stringify(data)})
   if(!r.ok)throw Error()
   appGeneration++;historyRows=[];walletLogs=[]
@@ -57,73 +58,134 @@ function logRows(data){
   walletLogs=walletLogs.slice(0,150)
  }
  currentLogs=session?walletLogs:data.logs||[]
- set('logInfo',currentLogs.length+' of 150 recent estimates · Top five each scan · '+(session?'Wallet view in this tab':'Shared paper scan'))
+ set('logInfo',currentLogs.length+' of 150 recent estimates · Top five each scan')
  el('events').replaceChildren()
  for(const q of currentLogs){
   const tr=el('events').insertRow()
   const first=tr.insertCell();first.textContent=clock(q.time);line(first,q.name)
   const p=tr.insertCell();p.textContent=q.path;line(p,q.dex)
-  for(const v of [fmt(q.input)+' '+q.symbol,fmt(q.output)+' '+q.symbol,'$'+q.gas.toFixed(7),money(q.net)])tr.insertCell().textContent=v
-  tr.cells[5].className=q.net>0?'up':'down'
+  for(const v of [fmt(q.input)+' '+q.symbol,fmt(q.output)+' '+q.symbol,q.gas.toFixed(6),money(q.net)])tr.insertCell().textContent=v
+  tr.cells[5].className=q.net>0?'up':'down';tr.insertCell().textContent=q.simulation?.status==='passed'?'Passed at block '+q.simulation.block:q.simulation?.status||'not tested'
  }
  el('download').disabled=!currentLogs.length
 }
 el('download').onclick=()=>{
  const field=v=>typeof v==='number'?String(v):'"'+String(v).replace(/^[\s=+@-]/,m=>"'"+m).replaceAll('"','""')+'"'
- const rows=currentLogs.map(q=>[new Date(q.time).toISOString(),q.name,q.path,q.dex,q.pools.join(' '),q.input,q.output,q.gas,q.net].map(field).join(','))
+ const rows=currentLogs.map(q=>[new Date(q.time).toISOString(),q.name,q.path,q.dex,q.pools.join(' '),q.input,q.output,q.gas,q.net,q.simulation?.status||'not-tested',q.simulation?.net??'',q.simulation?.reason||'',q.simulation?.block??'',q.simulation?.gas??'',q.simulation?.minProfit??'',q.simulation?.maxFeePerGasWei??''].map(field).join(','))
  const a=document.createElement('a')
- a.href=URL.createObjectURL(new Blob([['Time,Network,Path,Venues,Pools,Input,Output,GasUSD,NetUSD',...rows].join('\r\n')],{type:'text/csv'}))
+ a.href=URL.createObjectURL(new Blob([['Time,Network,Path,Venues,Pools,Input,Output,GasUSDC,NetEstimateUSDC,HistoricalSimulation,SimulatedNetUSDC,Reason,Block,GasBudgetUSDC,MinGrossProfitUSDC,MaxFeePerGasWei',...rows].join('\r\n')],{type:'text/csv'}))
  a.download='areion-routes.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)
 }
 let active=false,busy=false,expanded=false,historyRows=[],session=null,version=0
+const providers=[]
+function addProvider(provider,name){
+ if(!provider?.request||providers.some(p=>p.provider===provider))return
+ const o=document.createElement('option')
+ o.value=String(providers.length);o.textContent=String(name).slice(0,42)
+ providers.push({provider,name})
+ el('providers').append(o)
+ el('providers').hidden=providers.length<2
+}
+window.addEventListener('eip6963:announceProvider',e=>addProvider(e.detail?.provider,e.detail?.info?.name||'Browser wallet'))
+window.dispatchEvent(new Event('eip6963:requestProvider'))
+for(const p of window.ethereum?.providers||[])addProvider(p,'Browser wallet '+(providers.length+1))
+if(!providers.length)addProvider(window.ethereum,'Browser wallet')
+const trading=window.AvalancheApp?.(()=>session,()=>model)
+el('runSettings').onclick=()=>document.querySelectorAll('#tabs button')[3].click()
 function detach(){
+ trading?.stop('Wallet disconnected')
+ session?.provider.removeListener?.('accountsChanged',detach)
+ session?.provider.removeListener?.('chainChanged',detach)
+ session?.provider.removeListener?.('disconnect',detach)
+ el('providers').disabled=false
  session=null;version++;walletLogs=[];historyRows=[]
  set('wallet','Connect wallet');set('account','Detached')
  set('notice','');refresh()
 }
-const rpc=(method,params=[])=>window.ethereum.request({method,params})
+const rpc=(method,params=[])=>session.provider.request({method,params})
 el('wallet').onclick=async()=>{
  if(session)return detach()
- if(!window.ethereum)return set('notice','No browser wallet detected.')
+ if(!providers.length)addProvider(window.ethereum,'Browser wallet')
+ const provider=providers[Number(el('providers').value)]?.provider
+ if(!provider)return set('notice','Open in a wallet browser or install a browser wallet that supports Ethereum accounts.')
  try{
-  const [address]=await rpc('eth_requestAccounts')
-  const chain=Number(await rpc('eth_chainId'))
+  const [address]=await provider.request({method:'eth_requestAccounts'})
+  const chain=Number(await provider.request({method:'eth_chainId'}))
   if(!/^0x[0-9a-f]{40}$/i.test(address))throw Error()
-  session={address,chain,cache:new Map()}
+  session={address,chain,provider}
+  el('providers').disabled=true
+  for(const ev of ['accountsChanged','chainChanged','disconnect'])provider.on?.(ev,detach)
+  trading?.connected()
   version++;walletLogs=[];historyRows=[]
   set('wallet','Detach wallet');set('account',address.slice(0,6)+'…'+address.slice(-4))
   refresh()
  }catch{set('notice','Wallet connection unavailable.')}
 }
-for(const ev of ['accountsChanged','chainChanged','disconnect'])window.ethereum?.on?.(ev,detach)
+
 async function local(data,user){
  const row=data.chains.find(r=>r.chain===user.chain)
- const balances=Object.create(null)
- const tokens=row?.tokens||[]
- let errors=0
- for(let i=0;i<tokens.length;i+=5){
-  if(user!==session)return
-  await Promise.all(tokens.slice(i,i+5).map(async t=>{
-   try{
-    const old=user.cache.get(t.id)
-    if(old&&old.time>Date.now()-30000){balances[t.id]=old.value;return}
-    const hex=await rpc('eth_call',[{to:t.id,data:'0x70a08231'+user.address.slice(2).padStart(64,'0')},'latest'])
-    if(!/^0x[0-9a-f]{64}$/i.test(hex))throw Error()
-    balances[t.id]=Number(BigInt(hex))/10**t.dec
-    user.cache.set(t.id,{time:Date.now(),value:balances[t.id]})
-   }catch{errors++}
-  }))
- }
- const list=cycles(row?.graph||[],balances,Math.floor(data.updated/1000),data.config)
- const ranked=rank(list,balances,data.config)
- const q=data.bridgeQuote
- if(q&&q.chain===user.chain&&balances[q.token]>=q.input){
-  ranked.rows.push(q);ranked.count++
-  if(q.net>0){ranked.positive++;ranked.winning++}
- }
- Object.assign(data,{paths:list.length,lengths:ranked.lengths,winning:ranked.winning,seen:row?.tracked||0,quotes:ranked.count,positive:ranked.positive,routes:ranked.rows.sort((a,b)=>b.net-a.net),bridges:null})
- return !row?'Waiting for this network. Check the Pools tab for supported networks.':errors?errors+' token balances unavailable.':!list.length?'No round trip found for your available ERC-20 balances.':''
+ data.routes=data.routes.filter(q=>q.chain===user.chain)
+ if(!row?.usdc)return 'No supported native-USDC market on this chain.'
+ try{
+  const hex=await rpc('eth_call',[{to:row.usdc,data:'0x70a08231'+user.address.slice(2).padStart(64,'0')},'latest'])
+  if(!/^0x[0-9a-f]{64}$/i.test(hex))throw Error()
+  return 'Wallet USDC: '+fmt(Number(BigInt(hex))/1e6)+' · Executor funding is separate.'
+ }catch{return 'Wallet balance unavailable; route results are unchanged.'}
 }
+let selectedKey='',poolData=[],poolPage=0,inspected,shownRoutes=[]
+function renderVerification(){
+ const live=shownRoutes.filter(q=>simulationStatus(q.simulation)==='passed')
+ const best=live.sort((a,b)=>b.simulation.net-a.simulation.net)[0]
+ set('verified',best?live.length+' passed · best simulated net '+money(best.simulation.net):'No current passing simulations')
+ for(const cell of document.querySelectorAll('#results [data-check]')){
+  const sim=shownRoutes[Number(cell.dataset.check)]?.simulation
+  const status=simulationStatus(sim)
+  cell.textContent=status==='passed'?'Passed · '+money(sim.net):status==='expired'?'Expired':status==='blocked'?'Blocked':'Not tested'
+ }
+ if(!inspected)return
+ const sim=inspected.simulation||{},status=simulationStatus(sim)
+ set('routeState',status==='passed'?'ETH_CALL PASSED':status==='expired'?'EXPIRED':'NOT VERIFIED')
+ const detail=status==='passed'?'Block '+sim.block+' · Output '+sim.output.toFixed(6)+' USDC · Gas budget '+sim.gas.toFixed(6)+' USDC · Net '+money(sim.net)+' · Fee cap '+sim.maxFeePerGasWei+' wei/gas'
+  :status==='expired'?'Simulation expired. Wait for a fresh check.':sim.reason||'Exact simulation not completed.'
+ set('simulationReason',detail)
+}
+const routeKey=q=>q.chain+':'+q.pools.join(':')
+function inspector(q){
+ inspected=q;renderVerification()
+ const root=el('routeHops');root.replaceChildren()
+ if(!q){set('routeState','No route selected');set('routeSummary','Select a route above to inspect its pools.');set('simulationReason','');return}
+ selectedKey=routeKey(q)
+ set('routeSummary',q.name+' · '+q.path+' · '+q.hops+' pools · 10 native USDC input')
+ for(const [i,leg] of (q.legs||[]).entries()){
+  const item=document.createElement('div');item.className='hop'
+  const num=document.createElement('b');num.textContent=i+1
+  const content=document.createElement('div')
+  const title=document.createElement('strong');title.textContent=leg.from+' → '+leg.to+' · '+leg.dex
+  content.append(title)
+  line(content,leg.pool)
+  if(Number.isFinite(leg.input))line(content,'Estimate · '+leg.input+' '+leg.from+' → '+leg.output+' '+leg.to+' · '+(leg.feeBps==null?'Fee included in quote':leg.feeBps+' bps assumed'))
+  const amount=document.createElement('b');amount.textContent=leg.liquidityUsd.toLocaleString('en-US',{style:'currency',currency:'USD',maximumFractionDigits:0})
+  item.append(num,content,amount);root.append(item)
+ }
+}
+function showPools(){
+ const chain=el('poolNetwork').value,query=el('poolSearch').value.toLowerCase()
+ const row=poolData.find(r=>String(r.chain)===chain)
+ const rows=(row?.pools||[]).filter(p=>[p.pool,p.dex,p.pair].some(x=>String(x).toLowerCase().includes(query))).sort((a,b)=>b.liquidityUsd-a.liquidityUsd)
+ const pages=Math.max(1,Math.ceil(rows.length/50));poolPage=Math.min(poolPage,pages-1)
+ set('poolCount',rows.length+' priced pools · minimum $10,000 liquidity for route screening')
+ set('poolPage',(poolPage+1)+' / '+pages)
+ el('poolPrev').disabled=poolPage===0;el('poolNext').disabled=poolPage>=pages-1
+ el('poolRows').replaceChildren()
+ for(const p of rows.slice(poolPage*50,poolPage*50+50)){
+  const tr=el('poolRows').insertRow(),td=tr.insertCell()
+  td.textContent=p.pair;line(td,p.pool)
+  for(const v of [p.dex,p.liquidityUsd.toLocaleString('en-US',{style:'currency',currency:'USD',maximumFractionDigits:0}),p.eligible?'Screenable':'Excluded'])tr.insertCell().textContent=v
+ }
+}
+el('poolNetwork').onchange=el('poolSearch').oninput=()=>{poolPage=0;showPools()}
+el('poolPrev').onclick=()=>{poolPage--;showPools()}
+el('poolNext').onclick=()=>{poolPage++;showPools()}
 function plot(){
  const c=el('chart'),ctx=c.getContext('2d')
  ctx.clearRect(0,0,c.width,c.height)
@@ -146,14 +208,14 @@ function plot(){
  ctx.beginPath();ctx.arc(x,y,6,0,Math.PI*2);ctx.fillStyle='white';ctx.fill()
 }
 function render(d){
- active=d.running
+ model=d;active=d.running
+ trading?.update(d)
  set('phase',d.phase);set('toggle',active?'Stop scan':'Start scan')
  el('toggle').disabled=false
- set('mode',(session?'WALLET BALANCES':'ALL NETWORKS')+' · PAPER MODE')
+ set('mode',(session?'WALLET CHAIN':'ALL NETWORKS')+' · USDC ONLY · '+(trading?.isActive()?'LIVE SESSION' :'PAPER MODE'))
  for(const id of ['seen','paths','quotes','positive'])set(id,d[id])
  if(!initial&&d.config){initial=true;factory=d.defaults;fill(d.config)}
- set('sizes',d.sizes.filter(v=>v<=d.config?.maxUsd).join(' · ')+' · plus adaptive sizes based on token precision, balance, depth and estimated peak')
- set('positive',d.winning??'—')
+ set('winning',d.winning??'—')
  const counts=Object.entries(d.lengths||{})
  set('depth',(session?'Wallet view':(d.discovered||0)+' discovered · '+d.seen+' / 1,000 priced')+' · '+(counts.length?'Longest tested route · '+counts.at(-1)[0]+' swaps':'Looking for paths'))
  set('coverage',(d.discovered||0)+' discovered · '+(counts.length?counts.map(([n,v])=>n+' swaps ('+v+')').join(' · '):'Waiting for quotes'))
@@ -169,18 +231,25 @@ function render(d){
  historyRows=historyRows.slice(-30)
  plot()
  el('results').replaceChildren()
- for(const q of d.routes.slice(0,expanded?25:6)){
+ shownRoutes=[...d.routes].sort((a,b)=>{
+  const pa=simulationStatus(a.simulation)==='passed',pb=simulationStatus(b.simulation)==='passed'
+  return pa&&pb?b.simulation.net-a.simulation.net:Number(pb)-Number(pa)
+ })
+ for(const [index,q] of shownRoutes.slice(0,expanded?25:6).entries()){
   const tr=el('results').insertRow()
   const first=tr.insertCell()
   first.textContent=q.path;line(first,q.dex)
   first.title=q.token
-  for(const v of [fmt(q.input)+' '+q.symbol,fmt(q.output)+' '+q.symbol,'$'+q.gas.toFixed(7),money(q.net),q.name])tr.insertCell().textContent=v
+  for(const v of [fmt(q.input)+' '+q.symbol,fmt(q.output)+' '+q.symbol,q.gas.toFixed(6),money(q.net),q.name])tr.insertCell().textContent=v
   tr.cells[4].className=q.net>0?'up':'down'
+  tr.insertCell().dataset.check=String(index)
+  const btn=document.createElement('button');btn.textContent='View '+q.hops+' pools';btn.className='routeButton';btn.onclick=()=>{inspector(q);el('routeInspector').scrollIntoView({block:'nearest'})};first.append(btn)
  }
  set('empty',best?'':active?'No current estimate. See Pools for data coverage.':'Start a scan to compare routes.')
  el('more').hidden=d.routes.length<=6
  set('more',expanded?'Show less':'Show all ('+d.routes.length+')')
- set('bridge',d.bridges==null?'':d.bridges+' cross-chain candidates'+(d.issue?' · Bridge pricing unavailable · '+d.issue:''))
+ inspector(shownRoutes.find(q=>routeKey(q)===selectedKey)||shownRoutes[0])
+ poolData=d.chains;const old=el('poolNetwork').value;el('poolNetwork').replaceChildren();for(const r of poolData){const opt=document.createElement('option');opt.value=r.chain;opt.textContent=r.name;el('poolNetwork').append(opt)}if(poolData.some(r=>String(r.chain)===old))el('poolNetwork').value=old;showPools()
  el('chains').replaceChildren()
  for(const name of d.networks){
   const r=d.chains.find(x=>x.name===name)
@@ -196,6 +265,7 @@ async function refresh(action){
   if(!res.ok)throw Error()
   const d=await res.json()
   if(id!==version||generation!==appGeneration)return
+  if(!d.running&&trading?.isActive())trading.stop('Remote scan stopped')
   const notice=session&&d.running?await local(d,session):''
   if(id!==version||generation!==appGeneration)return
   set('notice',notice);render(d)
@@ -204,7 +274,18 @@ async function refresh(action){
   el('toggle').disabled=true;set('notice','Connection lost. Retrying…')
  }finally{busy=false;if(id!==version||generation!==appGeneration)refresh()}
 }
-el('toggle').onclick=()=>refresh(active?'stop':'start')
+el('toggle').onclick=async()=>{
+ if(active){
+  trading?.stop('Scan stopped')
+  appGeneration++
+  // Never discard a Stop click while the regular refresh is still in flight.
+  try{
+   const r=await fetch('/api/stop',{method:'POST',headers:{'x-relay':'console'},signal:AbortSignal.timeout(6000)})
+   if(!r.ok)throw Error()
+   render(await r.json())
+  }catch{set('notice','Local trading stopped. Server stop unconfirmed.')}
+ }else refresh('start')
+}
 el('more').onclick=()=>{expanded=!expanded;refresh()}
 document.querySelectorAll('#tabs button').forEach((b,i)=>b.onclick=()=>{
  document.querySelector('[aria-current]').removeAttribute('aria-current')
@@ -213,3 +294,4 @@ document.querySelectorAll('#tabs button').forEach((b,i)=>b.onclick=()=>{
 })
 refresh()
 setInterval(()=>refresh(),5000)
+setInterval(renderVerification,1000)

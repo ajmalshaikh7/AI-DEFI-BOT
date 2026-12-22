@@ -1,0 +1,25 @@
+{
+  "name": "areion",
+  "private": true,
+  "version": "0.2.0",
+  "scripts": {
+    "test": "node compile.cjs && node test.cjs && node execution.test.cjs && node wallet.test.cjs && node contract.test.cjs",
+    "start": "node server.cjs"
+  },
+  "dependencies": {
+    "ethers": "6.15.0"
+  },
+  "devDependencies": {
+    "@openzeppelin/contracts": "5.4.0",
+    "solc": "0.8.30",
+    "@foundry-rs/anvil": "1.7.1"
+  },
+  "overrides": {
+    "ethers": {
+      "ws": "8.23.3"
+    },
+    "solc": {
+      "tmp": "0.2.7"
+    }
+  }
+}

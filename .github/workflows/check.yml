@@ -1,7 +1,7 @@
 name: areion
 on:
   push:
-    branches: [main]
+    branches: [main, areion-atomic-usdc-review]
   pull_request:
 permissions:
   contents: read
@@ -13,8 +13,36 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - run: |
-          for file in *.js *.cjs public/*.js; do node --check "$file"; done
-          node test.cjs
+      - name: Validate with Node 22
+        run: |
+          docker run --rm -v "$PWD:/src" -w /src node:22-bookworm bash -ec '
+            node -v
+            for file in *.js *.cjs public/*.js; do node --check "$file"; done
+            npm ci --ignore-scripts --no-audit --no-fund
+            npm test
+          '
+      - name: Test full image and EC2 scanner subset
+        run: |
           docker build -t areion:test .
-
+          smoke() {
+            docker run -d --name trial -p 127.0.0.1:8794:8794 --health-interval=3s "$@"
+            for i in {1..30}; do
+              if [ "$(docker inspect -f '{{.State.Health.Status}}' trial)" = healthy ]; then break; fi
+              sleep 1
+            done
+            test "$(docker inspect -f '{{.State.Health.Status}}' trial)" = healthy
+            base=http://127.0.0.1:8794
+            for asset in '' health api/state brand.webp ethers.js exact.js avalanche.json avalanche.js console.js engine.js style.css; do
+              curl -fsS --compressed "$base/$asset" -o /tmp/asset
+              test -s /tmp/asset
+            done
+            for op in start stop; do
+              curl -fsS -X POST -H "Origin: $base" -H 'X-Relay: console' "$base/api/$op" -o /dev/null
+              curl -fsS "$base/run" | jq -e --arg op "$op" '.tradingEnabled == false and .running == ($op == "start")'
+            done
+            docker rm -f trial
+          }
+          smoke areion:test
+          mkdir "$RUNNER_TEMP/subset"
+          git archive HEAD server.cjs engine.js market.js seed.json public | tar -x -C "$RUNNER_TEMP/subset"
+          smoke -v "$RUNNER_TEMP/subset:/app:ro" areion:test

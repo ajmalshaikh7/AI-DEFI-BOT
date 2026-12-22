@@ -110,8 +110,13 @@ function swap(e,n,config=defaults){
  const x=n*(e.feeIncluded?1:1-config.feeBps/10000)
  return floor(x*e.rate/(1+x/e.depth),e.b.dec)
 }
+// Ignore the starting leg and trade size. Preserve direction and chain.
+function cycleKey(path){
+ const legs=path.map(e=>[e.a.chain,e.pool,e.a.id,e.b.id].map(v=>String(v).toLowerCase()))
+ return legs.map((_,i)=>JSON.stringify(legs.slice(i).concat(legs.slice(0,i)))).sort()[0]
+}
 function rank(paths,hold,config=defaults,canSimulate){
- const rows=[],lengths={};let count=0,positive=0,winning=0
+ const rows=[],lengths={};const winners=new Set();let count=0,positive=0
  for(const path of paths){
   if(!validPath(path)||path.length>config.maxSwaps||hold&&!(hold[path[0].a.id]>=INPUT))continue
   const a=path[0].a,gas=path[0].gas*(60000+config.gasPerSwap*path.length)
@@ -126,7 +131,7 @@ function rank(paths,hold,config=defaults,canSimulate){
   }
   if(!(output>0&&Number.isFinite(output)))continue
   const net=output-INPUT-gas
-  count++;if(net>0){positive++;winning++}
+  count++;if(net>0){positive++;winners.add(cycleKey(path))}
   lengths[path.length]=(lengths[path.length]||0)+1
   rows.push({hops:path.length,pools:path.map(e=>e.pool),legs:path.map((e,i)=>({...amounts[i],chain:e.a.chain,observedAt:e.observedAt,pool:e.pool,dex:e.dex,dexId:e.dexId,tokenIn:e.a.id,tokenOut:e.b.id,from:e.a.symbol,to:e.b.symbol,liquidityUsd:e.liquidityUsd})),chain:a.chain,name:a.name,token:a.id,symbol:'USDC',path:['USDC',...path.map((e,i)=>i===path.length-1?'USDC':e.b.symbol)].join(' → '),dex:path.map(e=>e.dex).join(' → '),input:INPUT,output,gas,net,time:Date.now(),simulation:{status:'not-tested',reason:'Indicative screening only'}})
  }
@@ -143,7 +148,7 @@ function rank(paths,hold,config=defaults,canSimulate){
    found++
   }
  }
- return {rows:leaders,count,positive,winning,lengths}
+ return {rows:leaders,count,positive,winning:winners.size,lengths}
 }
 if(typeof window!=='undefined')window.AreionRules=Object.freeze({USDC,INPUT,MIN_LIQUIDITY,NET_FLOOR})
-if(typeof module!=='undefined')module.exports={USDC,INPUT,MIN_LIQUIDITY,NET_FLOOR,defaults,settings,migrateSettings,reconcile,sizes,venues,edges,cycles,rank,address,eligible,validPath,simulationStatus}
+if(typeof module!=='undefined')module.exports={cycleKey,USDC,INPUT,MIN_LIQUIDITY,NET_FLOOR,defaults,settings,migrateSettings,reconcile,sizes,venues,edges,cycles,rank,address,eligible,validPath,simulationStatus}

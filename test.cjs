@@ -6,6 +6,13 @@ const edge=(a,b,pool,rate=1,liq=100000,c=chain)=>({a:asset(a,c),b:asset(b,c),poo
 const graph=[edge(u,x,'1'),edge(x,y,'2'),edge(y,u,'3',1.05)]
 const routes=cycles(graph)
 assert.equal(routes.length,1)
+const {cycleKey}=require('./engine')
+const repeat=rank([graph,graph,graph.map(e=>({...e,pool:'other'+e.pool}))])
+assert.equal(repeat.positive,3)
+assert.equal(repeat.winning,2)
+assert.equal(cycleKey(graph),cycleKey([graph[1],graph[2],graph[0]]))
+assert.notEqual(cycleKey(graph),cycleKey(graph.slice().reverse().map(e=>({...e,a:e.b,b:e.a}))))
+assert.notEqual(cycleKey(graph),cycleKey(graph.map(e=>({...e,a:{...e.a,chain:43114}}))))
 assert.equal(rank(routes).rows[0].input,10)
 assert.equal(rank(routes).rows[0].legs.length,3)
 assert(rank(routes).rows[0].net>0)

@@ -212,10 +212,10 @@ function render(d){
  trading?.update(d)
  set('phase',d.phase);set('toggle',active?'Stop scan':'Start scan')
  el('toggle').disabled=false
- set('mode',(session?'WALLET CHAIN':'ALL NETWORKS')+' · USDC ONLY · '+(trading?.isActive()?'LIVE SESSION':'SIMULATION'))
+ set('mode',(session?'WALLET CHAIN':'ALL NETWORKS')+' · USDC ONLY · '+(trading?.isActive()?'LIVE SESSION' :'PAPER MODE'))
  for(const id of ['seen','paths','quotes','positive'])set(id,d[id])
  if(!initial&&d.config){initial=true;factory=d.defaults;fill(d.config)}
- set('positive',d.winning??'—')
+ set('winning',d.winning??'—')
  const counts=Object.entries(d.lengths||{})
  set('depth',(session?'Wallet view':(d.discovered||0)+' discovered · '+d.seen+' / 1,000 priced')+' · '+(counts.length?'Longest tested route · '+counts.at(-1)[0]+' swaps':'Looking for paths'))
  set('coverage',(d.discovered||0)+' discovered · '+(counts.length?counts.map(([n,v])=>n+' swaps ('+v+')').join(' · '):'Waiting for quotes'))

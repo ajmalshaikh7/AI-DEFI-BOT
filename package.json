@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.2.0",
   "scripts": {
-    "test": "node compile.cjs && node test.cjs && node execution.test.cjs && node contract.test.cjs",
+    "test": "node compile.cjs && node test.cjs && node execution.test.cjs && node wallet.test.cjs && node contract.test.cjs",
     "start": "node server.cjs"
   },
   "dependencies": {

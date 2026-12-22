@@ -65,7 +65,7 @@ http.createServer(async(req,res)=>{
  }
  if(!['127.0.0.1:8794','localhost:8794'].includes(req.headers.host))return send(403,{error:'Use localhost:8794'})
  if(req.method==='GET'){
-  if(req.url==='/run')return send(200,{scanId:state.scanId,running:state.running})
+  if(req.url==='/run')return send(200,{tradingEnabled:process.env.AREION_LIVE==='1',scanId:state.scanId,running:state.running})
   if(req.url==='/ethers.js'){
    const vendor=path.join(__dirname,'public','ethers.umd.min.js.gz')
    if(!fs.existsSync(vendor))return send(404,{error:'Missing wallet library'})

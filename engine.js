@@ -117,12 +117,18 @@ function rank(paths,hold,config=defaults,canSimulate){
   const a=path[0].a,gas=path[0].gas*(60000+config.gasPerSwap*path.length)
   if(!(gas>0&&Number.isFinite(gas)))continue
   let output=INPUT
-  for(const e of path){output=swap(e,output,config);if(!output)break}
+  const amounts=[]
+  for(const e of path){
+   const input=output
+   output=swap(e,input,config)
+   amounts.push({input,output,feeBps:e.feeIncluded?null:config.feeBps})
+   if(!output)break
+  }
   if(!(output>0&&Number.isFinite(output)))continue
   const net=output-INPUT-gas
   count++;if(net>0){positive++;winning++}
   lengths[path.length]=(lengths[path.length]||0)+1
-  rows.push({hops:path.length,pools:path.map(e=>e.pool),legs:path.map(e=>({chain:e.a.chain,observedAt:e.observedAt,pool:e.pool,dex:e.dex,dexId:e.dexId,tokenIn:e.a.id,tokenOut:e.b.id,from:e.a.symbol,to:e.b.symbol,liquidityUsd:e.liquidityUsd})),chain:a.chain,name:a.name,token:a.id,symbol:'USDC',path:['USDC',...path.map((e,i)=>i===path.length-1?'USDC':e.b.symbol)].join(' → '),dex:path.map(e=>e.dex).join(' → '),input:INPUT,output,gas,net,time:Date.now(),simulation:{status:'not-tested',reason:'Indicative screening only'}})
+  rows.push({hops:path.length,pools:path.map(e=>e.pool),legs:path.map((e,i)=>({...amounts[i],chain:e.a.chain,observedAt:e.observedAt,pool:e.pool,dex:e.dex,dexId:e.dexId,tokenIn:e.a.id,tokenOut:e.b.id,from:e.a.symbol,to:e.b.symbol,liquidityUsd:e.liquidityUsd})),chain:a.chain,name:a.name,token:a.id,symbol:'USDC',path:['USDC',...path.map((e,i)=>i===path.length-1?'USDC':e.b.symbol)].join(' → '),dex:path.map(e=>e.dex).join(' → '),input:INPUT,output,gas,net,time:Date.now(),simulation:{status:'not-tested',reason:'Indicative screening only'}})
  }
  rows.sort((a,b)=>b.net-a.net)
  // Preserve the top estimates and up to three eligible alternatives when

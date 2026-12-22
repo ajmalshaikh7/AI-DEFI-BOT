@@ -89,6 +89,8 @@ async function read(api,to,name,args=[],tag='latest'){
  return api.decodeFunctionResult(name,result)
 }
 async function venues(tag){
+ const decimals=await rpc('eth_call',[{to:usdc,data:'0x313ce567'},tag])
+ check(decimals===ethers.zeroPadValue('0x06',32),'Unexpected USDC decimals')
  const targets=Object.values(addresses)
  const all=[...targets,...factories]
  await Promise.all(all.map(async (a,i)=>{
@@ -118,16 +120,25 @@ function gasFees(b,c){
  check(base+tip<=c.cap,'Network gas exceeds your configured fee cap')
  return {price:min(c.cap,(base*120n+99n)/100n+tip),tip}
 }
-async function mined(hash){
+async function mined(hash,owner,category){
  for(let i=0;i<45;i++){
   const receipt=await rpc('eth_getTransactionReceipt',[hash]).catch(e=>{
    if(e.message==='Invalid Avalanche response')return null
    throw e
   })
   if(receipt){
-   check(receipt.transactionHash.toLowerCase()===hash.toLowerCase()&&Number(receipt.status)===1,'Transaction failed. Check the receipt before retrying.')
+   check(receipt.transactionHash.toLowerCase()===hash.toLowerCase()&&['0x0','0x1'].includes(receipt.status),'Transaction failed. Check the receipt before retrying.')
    const b=await rpc('eth_getBlockByNumber',[receipt.blockNumber,false])
    check(b.hash===receipt.blockHash,'Transaction block changed')
+   const fee=BigInt(receipt.gasUsed)*BigInt(receipt.effectiveGasPrice)
+   const failed=Number(receipt.status)===0
+   const key=storageKey(owner)+':fees'
+   const totals=JSON.parse(localStorage.getItem(key)||'{}')
+   const name=category+(failed?' failed':'')
+   totals[name]=String(BigInt(totals[name]||0)+fee)
+   localStorage.setItem(key,JSON.stringify(totals))
+   put('feeTotals',Object.entries(totals).map(([k,v])=>k+' '+ethers.formatEther(v)+' AVAX').join(' · '))
+   check(!failed,'Transaction failed. Gas paid '+ethers.formatEther(fee)+' AVAX. Check receipt.')
    return receipt
   }
   await delay(1600)
@@ -194,6 +205,8 @@ window.AvalancheApp=(wallet,scanner)=>{
   const u=wallet()
   stop('Wallet connected')
   const key=storageKey(u.address)
+  const totals=JSON.parse(localStorage.getItem(key+':fees')||'{}')
+  put('feeTotals',Object.entries(totals).map(([k,v])=>k+' '+ethers.formatEther(v)+' AVAX').join(' · '))
   addr.value=localStorage.getItem(key+':executor')||''
   setupSpent=BigInt(localStorage.getItem(key+':setup')||'0')
   put('gasAccount','')
@@ -216,6 +229,10 @@ window.AvalancheApp=(wallet,scanner)=>{
   if(!tx.to)check(ethers.keccak256(output)===(await build(user.address)).hash,'Deployment simulation returned unexpected code')
   if(tx.to===usdc)check(BigInt(output)===1n,'USDC transfer rejected')
   await identity(user)
+  if(!emergency){
+   const gate=await serverRun()
+   check(gate.tradingEnabled===true&&(!tx.value||gate.running&&gate.scanId===scanner()?.scanId),'Wallet setup disabled or scan changed')
+  }
   check(user===wallet()&&epoch===version,'Request cancelled')
   say(tag+' · Check your wallet. Gas allowance '+ethers.formatEther(max)+' AVAX. Value '+ethers.formatEther(request.value)+' AVAX.')
   const hash=await user.provider.request({method:'eth_sendTransaction',params:[request]})
@@ -223,7 +240,7 @@ window.AvalancheApp=(wallet,scanner)=>{
   const key=storageKey(user.address)+':setup'
   const before=setupSpent
   if(!emergency){setupSpent+=max;localStorage.setItem(key,String(setupSpent))}
-  const receipt=await mined(hash)
+  const receipt=await mined(hash,user.address,emergency?'Recovery':'Setup')
   const sent=await rpc('eth_getTransactionByHash',[hash])
   check(sent.from.toLowerCase()===user.address.toLowerCase()&&(sent.to||'').toLowerCase()===(tx.to||'').toLowerCase()&&
    sent.input.toLowerCase()===request.data.toLowerCase()&&BigInt(sent.value)===BigInt(request.value),'Wallet changed transaction')
@@ -253,6 +270,7 @@ window.AvalancheApp=(wallet,scanner)=>{
   busy=true
   for(const n of actionIds)id(n).disabled=true
   try{
+   if(restricted.includes(kind))check((await serverRun()).tradingEnabled===true,'Trading disabled on this server')
    await identity(u)
    if(kind==='sweepRun'){
     const {signer,balance}=await gasAccount(u,false)
@@ -267,7 +285,7 @@ window.AvalancheApp=(wallet,scanner)=>{
     check(version===epoch&&wallet()===u,'Cancelled')
     const hash=await rpc('eth_sendRawTransaction',[raw])
     txHash('Return AVAX',hash)
-    await mined(hash)
+    await mined(hash,u.address,'Recovery')
     await gasAccount(u,false)
     return say('Unused AVAX returned to owner.')
    }
@@ -333,8 +351,17 @@ window.AvalancheApp=(wallet,scanner)=>{
    state('Live · Avalanche')
    put('mode','WALLET CHAIN · USDC ONLY · LIVE SESSION')
    say('Approved. Waiting for a fresh profitable USDC route.')
-  }finally{busy=false;for(const n of actionIds)id(n).disabled=false}
+  }finally{busy=false;refreshControls()}
  }
+ const restricted=['deployRun','fundRun','armRun']
+ function refreshControls(){
+  for(const n of actionIds)id(n).disabled=restricted.includes(n)
+  serverRun().then(gate=>{
+   put('gateInfo',gate.tradingEnabled===true?'Wallet approval required':'Trading disabled · Verification and recovery available')
+   if(!busy&&gate.tradingEnabled===true)for(const n of restricted)id(n).disabled=false
+  }).catch(()=>{})
+ }
+ refreshControls()
  async function serverRun(){
   const r=await fetch('/run',{cache:'no-store',signal:AbortSignal.timeout(3500)})
   check(r.ok,'Scanner unavailable')
@@ -365,10 +392,10 @@ window.AvalancheApp=(wallet,scanner)=>{
    let tx,threshold
    const sim=await AreionExact.simulate(q,cfg,rpc,d.feePrices,(data,amount)=>{tx=data;threshold=amount})
    if(!valid(s))return
-   s.results.set(q.pools.join(':'),sim)
+   s.results.set(q.time+':'+q.pools.join(':'),sim)
    if(s.results.size>24)s.results.delete(s.results.keys().next().value)
    q.simulation=sim
-   if(sim.status!=='passed'){say('Skipped · '+sim.reason);continue}
+   if(sim.status!=='passed')return stop('Simulation rejected · '+sim.reason)
    const worst=BigInt(tx.gas)*BigInt(tx.maxFeePerGas)
    check(worst<=fundsLeft&&threshold>=s.c.floor+1000n,'Trade exceeds budget')
    const unsigned={type:2,chainId:chain,to:tx.to,nonce:Number(nonce),gasLimit:BigInt(tx.gas),
@@ -377,7 +404,19 @@ window.AvalancheApp=(wallet,scanner)=>{
    const expected=ethers.keccak256(raw)
    // The last RPC check uses the signed payload fields. No awaited work is
    // permitted between the cancellation check and initiating the broadcast.
-   const [last,fresh,scan]=await Promise.all([head(),rpc('eth_call',[tx,'latest']),serverRun(),identity(s.u)])
+   const last=await head()
+   const tag=last.number
+   const [fresh,code,[owner],[left],[floor],[until],policy,pendingNonce,prior]=await Promise.all([
+    rpc('eth_call',[tx,tag]),rpc('eth_getCode',[tx.to,tag]),
+    ...['owner','remaining','runFloor','runUntil','executionPolicy'].map(n=>read(s.api,tx.to,n,[],tag)),
+    rpc('eth_getTransactionCount',[s.signer.address,'pending']),
+    rpc('eth_getBlockByNumber',[ethers.toQuantity(sim.block),false]),identity(s.u),venues(tag)])
+   check(prior.hash===sim.blockHash&&pendingNonce===nonce&&ethers.keccak256(code)===s.cfg.executorCodeHash&&
+    owner.toLowerCase()===s.u.address.toLowerCase()&&Number(left)===s.c.count-s.attempts&&floor===s.c.floor&&
+    Number(until)===s.until&&policy[0].toLowerCase()===usdc&&policy[1]===s.signer.address&&!policy[2]&&
+    policy[3]===s.c.cap&&policy[4]===1000n,'Changed block, executor or session')
+   const [latestBlock,scan]=await Promise.all([head(),serverRun()])
+   check(scan.tradingEnabled===true&&last.hash&&last.hash===latestBlock.hash,'Trading disabled or head changed')
    const decoded=AreionExact.executor.decodeFunctionResult('executeRoute',fresh)
    check(decoded[0]>=threshold&&BigInt(last.baseFeePerGas)+tip<=BigInt(tx.maxFeePerGas),'Changed gas or profit')
    check(Number(last.number)>=sim.block&&Date.now()<sim.expiresAt&&Number(last.timestamp)<s.until,'Simulation expired')
@@ -387,7 +426,7 @@ window.AvalancheApp=(wallet,scanner)=>{
    txHash('Submitted attempt '+s.attempts,expected)
    const hash=await pending
    check(hash.toLowerCase()===expected,'Unconfirmed transaction hash')
-   const receipt=await mined(hash)
+   const receipt=await mined(hash,s.u.address,'Trading')
    const event=receipt.logs.filter(l=>l.address.toLowerCase()===tx.to)
      .map(l=>s.api.parseLog(l)).find(e=>e?.name==='RouteExecuted')
    const fee=BigInt(receipt.gasUsed)*BigInt(receipt.effectiveGasPrice)
@@ -407,7 +446,7 @@ window.AvalancheApp=(wallet,scanner)=>{
   if(!s)return
   if(!valid(s)||limitReached(s))return stop('Scan stopped, expired or changed')
   for(const q of d.walletRoutes||[]){
-   const prev=s.results.get(q.pools.join(':'))
+   const prev=s.results.get(q.time+':'+q.pools.join(':'))
    q.simulation=prev&&prev.expiresAt>Date.now()?prev:{status:'not-tested',reason:'Awaiting an exact wallet simulation'}
    const at=d.routes.findIndex(r=>r.chain===chain&&r.pools.join(':')===q.pools.join(':'))
    if(at===-1)d.routes.unshift(q)

@@ -57,6 +57,8 @@ function buildCalls(q, c) {
         !Number.isFinite(leg.liquidityUsd) || leg.liquidityUsd < MIN_LIQUIDITY) throw Error('Mismatched or illiquid route leg')
     if (i === q.hops-1 ? b !== q.token : tokens.has(b)) throw Error('Invalid USDC exit or repeated token')
     if (typeof leg.dexId !== 'string' || !Object.hasOwn(c.routers,leg.dexId)) throw Error('No approved router for '+leg.dex)
+    if ([leg.dexId,leg.dex].some(label=>/(lfj|traderjoe|joexyz)(?:lb|v?2)/.test(String(label).toLowerCase().replace(/[^a-z0-9]/g,''))))
+      throw Error('Liquidity Book requires its own adapter')
     pools.add(pool)
     tokens.add(b)
     expected = b

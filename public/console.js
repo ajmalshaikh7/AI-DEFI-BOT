@@ -163,6 +163,7 @@ function inspector(q){
   const title=document.createElement('strong');title.textContent=leg.from+' → '+leg.to+' · '+leg.dex
   content.append(title)
   line(content,leg.pool)
+  if(Number.isFinite(leg.input))line(content,'Estimate · '+leg.input+' '+leg.from+' → '+leg.output+' '+leg.to+' · '+(leg.feeBps==null?'Fee included in quote':leg.feeBps+' bps assumed'))
   const amount=document.createElement('b');amount.textContent=leg.liquidityUsd.toLocaleString('en-US',{style:'currency',currency:'USD',maximumFractionDigits:0})
   item.append(num,content,amount);root.append(item)
  }

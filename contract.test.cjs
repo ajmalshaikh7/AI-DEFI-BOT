@@ -14,21 +14,23 @@ const errors=(compiled.errors||[]).filter(e=>e.severity==='error')
 if(errors.length)throw Error(errors.map(e=>e.formattedMessage).join('\n'))
 const mock=compiled.contracts['contracts/Mock.sol']
 const artifact=compiled.contracts['contracts/AreionExecutor.sol'].AreionExecutor
-const chain=146
-const cap=20_000_000_000n, reserve=1000n
+const fork=process.argv.includes('--avalanche-fork')
+const chain=fork?43114:146
+const cap=12_000_000_000n, reserve=1000n
 // Only start a disposable, locally bound node. No external RPC or wallet
 // configuration is read by this test. Never echo the node's account output.
 async function localNode(id=chain){
   const arch=process.arch==='x64'?'amd64':process.arch
   const name=process.platform==='win32'?'anvil.exe':'anvil'
   const bin=require.resolve('@foundry-rs/anvil-'+process.platform+'-'+arch+'/bin/'+name)
-  const child=spawn(bin,['--host','127.0.0.1','--port','0','--chain-id',String(id),
+  const upstream=fork?['--fork-url','https://api.avax.network/ext/bc/C/rpc','--no-storage-caching']:[]
+  const child=spawn(bin,[...upstream,'--host','127.0.0.1','--port','0','--chain-id',String(id),
     '--hardfork','shanghai','--no-cors'],{stdio:['ignore','pipe','ignore']})
   const cleanup=()=>child.kill()
   process.once('exit',cleanup)
   try{
     const port=await new Promise((resolve,reject)=>{
-      const timer=setTimeout(()=>reject(Error('Local Anvil startup timeout')),10000)
+      const timer=setTimeout(()=>reject(Error('Local Anvil startup timeout')),60000)
       timer.unref()
       child.once('error',reject)
       child.once('exit',()=>reject(Error('Local Anvil stopped')))
@@ -54,6 +56,12 @@ async function main(){
     }
     const send=async tx=>(await tx).wait()
     const usdc=USDC[chain]
+    if(fork){
+      const head=await p.getBlock('latest')
+      assert(head.number>0 && (await p.getNetwork()).chainId===43114n)
+      assert.equal(BigInt(await p.call({to:usdc,data:'0x313ce567'})),6n)
+      console.log('Avalanche fork before synthetic overlays',head.number,head.hash)
+    }
     await rpc('anvil_setCode',[usdc,'0x'+mock.MockToken.evm.deployedBytecode.object])
     const u=new Contract(usdc,mock.MockToken.abi,owner)
     const tokens=[u]
@@ -108,14 +116,19 @@ async function main(){
       await assert.rejects(send(op.executeRoute(...await args(),{gasLimit:1_000_000n})),
         err=>err.receipt?.status===0&&err.receipt.gasUsed>0n)
       assert.deepEqual(await balanceSnapshot(),before)
+      console.log('Reverted receipt, unchanged balances and allowances',before.map(String).join(','))
     }
     await reject(op.executeRoute.staticCall(...await args()),'ExecutionDisabled')
     await send(e.setPaused(false))
     await reject(e.setFeePolicy.staticCall(cap,1000n),'PauseFirst')
     await reject(e.withdraw.staticCall(usdc,1n),'PauseFirst')
     await reject(e.connect(stranger).executeRoute.staticCall(...await args()),'ExecutionDisabled')
-    await reject(op.executeRoute.staticCall(...await args()),'InsufficientUSDC')
+    if(!fork)await reject(op.executeRoute.staticCall(...await args()),'InsufficientUSDC')
     await send(u.mint(ex,50_000_000n))
+    if(fork){
+      const pair=hops.slice(0,2).map(h=>h.target)
+      await send(e.startRun(operator.address,cap,reserve,FLOOR,await time()+600,3,pair,pair))
+    }
     const verify=async path=>{
       const before=await balanceSnapshot()
       const fullRouteCalls=[]
@@ -188,6 +201,7 @@ async function main(){
     for(const path of [four,five]){
       const result=await verify(path)
       assert.equal(result.status,'passed',result.reason)
+      console.log(path.length, "hops full eth_call",result.output,result.net)
     }
     await send(e.setPaused(true))
     await reject(op.withdraw.staticCall(usdc,1n),'OwnerOnly')

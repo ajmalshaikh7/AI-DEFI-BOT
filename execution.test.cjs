@@ -223,3 +223,8 @@ test('Positive discovery results reach the executor with their original pool tim
   assert(data.routes[0].legs.every(leg=>leg.observedAt<data.routes[0].time))
   assert(calls.some(c=>c.method==='eth_call'&&c.args[0].data.startsWith(executor.getFunction('executeRoute').selector)))
 })
+test('LFJ V2.1 cannot use a legacy router even if configured',()=>{
+  const q=route()
+  q.legs[0].dexId='lfj-v2.1'
+  assert.throws(()=>buildCalls(q,{...config,routers:{...config.routers,'lfj-v2.1':address(3)}}),/Liquidity Book/)
+})

@@ -4,7 +4,7 @@
 <main>
 <div class="line"><div><small id="mode">USDC-ONLY · SIMULATION MODE</small><h1 id="title">Intelligence</h1></div><div class="line"><span id="phase">Connecting</span><button id="toggle" disabled>Start scan</button></div></div>
 <p id="notice" role="status"></p>
-<section class="sessionBox"><div class="line"><strong id="runState">Trading off</strong><button id="runSettings">Avalanche settings</button></div><p id="runInfo" role="status">Connect a wallet to configure a capped Avalanche run.</p><p id="receipt"></p></section>
+<section class="sessionBox"><div class="line"><strong id="runState">Trading off</strong><button id="runSettings">Avalanche settings</button></div><p id="runInfo" role="status">Connect a wallet to configure a capped Avalanche run.</p><p id="receipt"></p><p id="feeTotals"></p></section>
 <article>
 <section class="hero">
 <div><small>BEST SCREENING ESTIMATE</small><h2 id="best">—</h2><div id="bestRoute"></div><p id="note">Looking for round trips</p></div>
@@ -45,7 +45,7 @@
 <button id="deployRun">Deploy executor</button><button id="verifyRun">Verify executor</button>
 <button id="fundRun">Fund to 10 USDC</button><button id="armRun">Approve capped run</button>
 </div>
-<p id="runDetails"></p>
+<p id="gateInfo">Trading disabled by default</p><p id="runDetails"></p>
 <h4>Stop and recover</h4>
 <p>Stop scan immediately blocks new submissions from this tab. It cannot recall a submitted transaction. Close the run on-chain to revoke access and return all executor USDC. Return unused AVAX before clearing site data or changing devices. Losing browser storage can strand the gas balance.</p>
 <div class="actions"><button id="closeRun">Close and withdraw USDC</button><button id="sweepRun">Return unused AVAX</button></div>

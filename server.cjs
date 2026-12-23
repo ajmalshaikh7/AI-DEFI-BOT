@@ -12,7 +12,7 @@ const config=migrateSettings(saved.config||{})
 const state={running,config,defaults,logs:[],networks:market.networks.map(n=>n[0]),sizes:market.sizes}
 let worker,timer,revision=0
 function clearResults(){
- Object.assign(state,{walletRoutes:[],feePrices:null,chains:[],lengths:{},winning:0,discovered:0,paths:0,seen:0,routes:[],quotes:0,positive:0,simulated:0,updated:null,issue:''})
+ Object.assign(state,{comparison:null,walletRoutes:[],feePrices:null,chains:[],lengths:{},winning:0,discovered:0,paths:0,seen:0,routes:[],quotes:0,positive:0,simulated:0,updated:null,issue:''})
 }
 function prune(){
  if(state.updated&&Date.now()-state.updated>45000){clearResults();state.phase='Refreshing'}
@@ -65,7 +65,7 @@ http.createServer(async(req,res)=>{
  }
  if(!['127.0.0.1:8794','localhost:8794'].includes(req.headers.host))return send(403,{error:'Use localhost:8794'})
  if(req.method==='GET'){
-  if(req.url==='/run')return send(200,{tradingEnabled:process.env.AREION_LIVE==='1',scanId:state.scanId,running:state.running})
+  if(req.url==='/run')return send(200,{tradingEnabled:false,scanId:state.scanId,running:state.running})
   if(req.url==='/ethers.js'){
    const vendor=path.join(__dirname,'public','ethers.umd.min.js.gz')
    if(!fs.existsSync(vendor))return send(404,{error:'Missing wallet library'})

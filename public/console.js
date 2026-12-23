@@ -207,12 +207,45 @@ function plot(){
  ctx.fillStyle=g;ctx.fill()
  ctx.beginPath();ctx.arc(x,y,6,0,Math.PI*2);ctx.fillStyle='white';ctx.fill()
 }
+function renderTrials(c){
+ const root=el('trials'),open=[...root.children].map(n=>n.open)
+ root.replaceChildren()
+ if(!c){set('winner','Waiting for prices');set('period','');return}
+ const high=Math.max(...c.rows.map(r=>r.verified))
+ const leaders=c.rows.filter(r=>r.verified===high).map(r=>r.id)
+ set('winner',!high?'No verified winner':(leaders.length>1?'Tie · ':'Most verified · ')+leaders.join(' / '))
+ set('period','Since '+new Date(c.since).toLocaleTimeString()+' · Resets hourly or on restart. Screening counts are per scan.')
+ const names=['Fixed · 10 USDC','Optimized · USDC','Mixed venues · USDC or wrapped gas token']
+ const usd=n=>'$'+n.toFixed(5)
+ for(const [i,r] of c.rows.entries()){
+  const card=document.createElement('details'),label=document.createElement('summary')
+  card.open=!!open[i]
+  label.textContent=r.id+' · '+names[i]
+  const add=(tag,msg)=>{const e=document.createElement(tag);e.textContent=msg;label.append(e)}
+  add('b',r.verified+' verified profitable')
+  add('span',r.checked+' completed / '+r.calls+' attempts')
+  add('span',['3–5','2–5','2–8'][i]+' swaps · '+r.paths+' routes · '+r.positive+' positive estimates')
+  add('span',r.result?'Last check '+usd(r.result.net):r.error||'No check this scan')
+  const desc=document.createElement('pre')
+  const route=q=>q.chain+' · '+q.path+'\n'+q.dex+'\nInput '+usd(q.usd)+' · Estimated net '+usd(q.net)
+  const counts=o=>Object.entries(o).map(([k,v])=>k+' '+v).join(', ')||'None'
+  desc.textContent=[r.quotes+' size estimates · '+r.ready+' ready for checks',
+    r.best&&'Best estimate\n'+route(r.best),
+    r.trial&&'Attempted\n'+route(r.trial),
+    r.result&&'Block '+r.result.block+' · Gross '+usd(r.result.gross)+' · Gas '+usd(r.result.gas),
+    'Skipped this scan · '+counts(r.skips),'Failed checks this hour · '+counts(r.blocked),
+    r.last&&'Last verified positive · '+r.last.chain+' · '+r.last.path+' · '+usd(r.last.net)+' · Block '+r.last.block
+  ].filter(Boolean).join('\n\n')
+  card.append(label,desc);root.append(card)
+ }
+}
 function render(d){
+ renderTrials(d.comparison)
  model=d;active=d.running
  trading?.update(d)
  set('phase',d.phase);set('toggle',active?'Stop scan':'Start scan')
  el('toggle').disabled=false
- set('mode',(session?'WALLET CHAIN':'ALL NETWORKS')+' · USDC ONLY · '+(trading?.isActive()?'LIVE SESSION' :'PAPER MODE'))
+ set('mode',(session?'WALLET CHAIN':'ALL NETWORKS')+' · V3 · '+(trading?.isActive()?'LIVE SESSION' :'PAPER MODE'))
  for(const id of ['seen','paths','quotes','positive'])set(id,d[id])
  if(!initial&&d.config){initial=true;factory=d.defaults;fill(d.config)}
  set('winning',d.winning??'—')

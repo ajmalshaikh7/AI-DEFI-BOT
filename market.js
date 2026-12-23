@@ -1,4 +1,4 @@
-const {reconcile,sizes,venues,edges,cycles,rank,eligible,USDC,simulationStatus}=require('./engine')
+const {family,reconcile,sizes,venues,edges,cycles,rank,eligible,USDC,simulationStatus}=require('./engine')
 // Older EC2 images copy only the scanner and public assets. On such images
 // wallet simulation runs in the browser. Server simulation must fail closed.
 let executionModule
@@ -7,6 +7,7 @@ try {executionModule=require('./execution.cjs')}catch(e){
  executionModule={loadExecutionConfig:()=>({}),PRICE_TTL:90000,POOL_TTL:30000}
 }
 const {simulate,loadExecutionConfig,buildCalls,routeExpiry,PRICE_TTL,POOL_TTL}=executionModule
+const {league,kind}=require('./public/paper.cjs')
 const networks=require('./seed.json')
 // Use an address-checked reference external to the candidate pool for fee conversion.
 function feePrices(chain,native,token,time){
@@ -78,6 +79,7 @@ async function scan(signal,config){
   return checked
  }
 
+ const paper=league()
  const ttl=120000
  const markets=networks.map(([name,chain,slug,platform,rpc])=>({
   name,chain,slug,platform,rpc,visited:chain===43114?-1:0,root:'https://api.dexpaprika.com/networks/'+slug,
@@ -96,7 +98,7 @@ async function scan(signal,config){
    const {chains}=await get('https://li.quest/v1/chains')
    prices=new Map(chains.map(c=>[c.id,c.nativeToken.priceUSD]))
    prices.time=time
-   await Promise.all(markets.filter(r=>r.chain===43114||execution[r.chain]&&!execution[r.chain].error).map(async r=>{
+   await Promise.all(markets.filter(r=>USDC[r.chain]).map(async r=>{
     try{
      const token=await get('https://li.quest/v1/token?'+new URLSearchParams({chain:r.chain,token:USDC[r.chain]}))
      r.feePrices=feePrices(r.chain,prices.get(r.chain),token,time)
@@ -120,6 +122,12 @@ async function scan(signal,config){
     r.top=top
     const preferred=d=>r.chain===43114&&['pangolin','traderjoe'].includes(d.dex_id)?1:0
     r.venues=others.sort((a,b)=>preferred(b)-preferred(a)||b.pools_count-a.pools_count).map(d=>({id:d.dex_id,next:0,pass:0,volume:d.pools_count}))
+    const priority=d=>d.dex_id==='uniswap_v3'?2:Number(kind({dexId:d.dex_id})>=0)
+    const majors=top.flatMap(name=>j.dexes.filter(d=>!others.includes(d)&&family(d.dex_id)===name)
+     .sort((a,b)=>priority(b)-priority(a)||b.volume_usd_24h-a.volume_usd_24h).slice(0,2))
+    majors.sort((a,b)=>priority(b)-priority(a))
+    for(const [i,d] of majors.slice(0,4).entries())r.venues.splice(1+i*3,0,{id:d.dex_id,next:0,pass:0,major:true})
+    r.majors=new Set(majors.map(d=>d.dex_id))
     for(const [id,p] of r.catalog)if(!r.venues.some(d=>d.id===p.dex_id))r.catalog.delete(id)
     r.rankTime=now
     r.error=r.venues.length?'':'No other venues listed'
@@ -170,7 +178,7 @@ async function scan(signal,config){
   let r,selected
   for(const candidate of [...markets].sort((a,b)=>(a.tick||0)-(b.tick||0))){
    if(now<candidate.cooldown)continue
-   const due=[...candidate.catalog.values()].filter(p=>!p.busy&&(!p.checked||p.checked<now-(p.edges?.length?40000:180000)))
+   const due=[...candidate.catalog.values()].filter(p=>!p.busy&&(!p.checked||p.checked<now-(p.edges?.length?22000:180000)))
    if(!due.length)continue
    due.sort((a,b)=>a.checked-b.checked)
    const kind=p=>p.dex_id.startsWith('syncswap')?'syncswap':p.dex_id==='equalizer'?'equalizer':'spot'
@@ -207,17 +215,18 @@ async function scan(signal,config){
  }
  metadata();discover();gasLoop();priceLoop();later(priceLoop,450)
  return async function tick(scope){
-  const chains=[],routes=[],lengths={}
+  const groups=[],chains=[],routes=[],lengths={}
   let paths=0,quotes=0,positive=0,winning=0,discovered=0
   round++
   for(const r of markets){
    const fresh=[]
    for(const [id,p] of r.catalog){
     if(p.found<Date.now()-3600000){r.catalog.delete(id);continue}
-    if(p.time>Date.now()-ttl&&p.edges?.length)for(const e of p.edges)fresh.push({...e,observedAt:p.time,gas:r.gas/(r.feePrices?.time>Date.now()-PRICE_TTL?Number(r.feePrices.usdcUsd):1)})
+    if(p.time>Date.now()-ttl&&p.edges?.length)for(const e of p.edges)fresh.push({...e,major:r.majors?.has(e.dexId),observedAt:p.time,gas:r.gas/(r.feePrices?.time>Date.now()-PRICE_TTL?Number(r.feePrices.usdcUsd):1)})
    }
    discovered+=r.catalog.size
-   const usable=reconcile(fresh)
+   if(r.gas>0&&r.gasTime>Date.now()-ttl)groups.push({edges:reconcile(fresh),market:{name:r.name,chain:r.chain,rpc:r.rpc,feePrices:r.feePrices}})
+   const usable=reconcile(fresh.filter(e=>!e.major))
    const poolList=[...new Map(usable.map(e=>[e.pool,{pool:e.pool,dex:e.dex,pair:e.a.symbol+" / "+e.b.symbol,liquidityUsd:e.liquidityUsd,eligible:eligible(e)}])).values()]
    const tracked=new Set(usable.map(e=>e.pool)).size
    const hasGas=r.gas>0&&r.gasTime>Date.now()-ttl
@@ -264,7 +273,8 @@ async function scan(signal,config){
   const avalanche=markets.find(r=>r.chain===43114)
   const walletRoutes=routes.filter(q=>q.chain===43114&&q.net>0&&q.legs.every(l=>
     ['pangolin','traderjoe'].includes(l.dexId)&&l.observedAt>Date.now()-POOL_TTL)).slice(0,3)
-  return {walletRoutes,feePrices:avalanche?.feePrices||null,chains,winning,lengths,discovered,seen:chains.reduce((n,r)=>n+r.tracked,0),paths,routes:shortlist,quotes,positive,simulated:shortlist.filter(q=>simulationStatus(q.simulation)==='passed').length,updated:Date.now()}
+  const comparison=await paper(groups,round,config,signal)
+  return {comparison,walletRoutes,feePrices:avalanche?.feePrices||null,chains,winning,lengths,discovered,seen:chains.reduce((n,r)=>n+r.tracked,0),paths,routes:shortlist,quotes,positive,simulated:shortlist.filter(q=>simulationStatus(q.simulation)==='passed').length,updated:Date.now()}
  }
 }
 module.exports={scan,networks,sizes,feePrices,selectForSimulation,visibleRoutes}

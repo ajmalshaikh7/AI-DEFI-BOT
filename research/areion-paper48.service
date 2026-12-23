@@ -1,0 +1,30 @@
+[Unit]
+Description=Areiōn V3 fixed 48-hour paper evidence collection
+After=network-online.target docker.service
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=areion-paper48
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/areion-paper48
+ExecStart=/usr/bin/python3 -IB /usr/local/lib/areion-paper48/observer.py run --stop-on-no-go
+Restart=on-failure
+RestartSec=15
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+RestrictAddressFamilies=AF_INET
+IPAddressDeny=any
+IPAddressAllow=localhost
+MemoryMax=192M
+TasksMax=8
+LogRateLimitIntervalSec=60s
+LogRateLimitBurst=3
+
+[Install]
+WantedBy=multi-user.target

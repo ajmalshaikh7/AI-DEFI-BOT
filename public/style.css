@@ -53,3 +53,10 @@ input{border:1px solid #42456a;background:#0c0d20;border-radius:8px;color:#f7f6f
 @media(max-width:700px){.brand img{width:82px}.hop{grid-template-columns:26px minmax(0,1fr)}.hop>b:last-child{grid-column:2}}
 .sessionBox{padding:12px 18px;margin-top:12px;border-color:#34426c}.sessionBox button{padding:7px 12px}.sessionBox strong{font-size:15px;color:var(--cyan)}.sessionBox p,#runPanel p{overflow-wrap:anywhere}#runPanel label,#runPanel .fields{margin-top:14px}#armRun{background:#15453c;color:#cbffed;border:1px solid #348d80}#providers{max-width:140px}#receipt:empty{display:none}button:disabled{cursor:not-allowed}#runPanel .actions{margin-bottom:14px}#runPanel .fields label{min-width:0}#runDetails,#gasAccount,#receipt{font-variant-numeric:tabular-nums;color:#a8dedb}
 @media(max-width:940px){nav{flex-wrap:wrap;gap:8px}#providers{max-width:108px}.sessionBox .line{gap:6px;flex-wrap:wrap}}
+.league{margin:18px 0 28px}.league h3{margin:0}.league p,.league summary span{color:#b7b8d3;font-size:13px}
+#winner,.league b{color:var(--cyan)}
+#trials{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.league details{background:#101226;border:1px solid #333555;border-radius:14px;padding:16px;overflow-wrap:anywhere}
+.league summary{cursor:pointer}.league summary span,.league summary b{display:block;margin-top:7px}
+.league b{font-size:22px}.league pre{font:13px/1.6 system-ui;white-space:pre-wrap;margin-bottom:0}
+@media(max-width:780px){#trials{grid-template-columns:1fr}}
